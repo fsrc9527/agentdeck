@@ -1,0 +1,68 @@
+{
+  "name": "@agentdeck/desktop",
+  "version": "0.1.0",
+  "description": "统一的本地 Agent 协作工作区",
+  "private": true,
+  "type": "module",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "build": "node scripts/generate-icons.mjs && vite build && node build-preload.mjs",
+    "typecheck": "tsc -p tsconfig.renderer.json --noEmit",
+    "start": "electron .",
+    "package:win": "electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.207",
+    "@qodercn-ai/qodercn-agent-sdk": "1.0.59",
+    "koffi": "3.4.0"
+  },
+  "devDependencies": {
+    "@agentdeck/hub-daemon": "workspace:*",
+    "@agentdeck/protocol": "workspace:*",
+    "@agentdeck/win-dock": "workspace:*",
+    "@fontsource-variable/inter": "^5.2.8",
+    "@tailwindcss/vite": "^4.1.18",
+    "lucide-react": "^0.577.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "tailwindcss": "^4.1.18",
+    "ws": "^8.23.1",
+    "zustand": "^5.0.11",
+    "zod": "^4.6.7",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.27.3",
+    "vite": "^8.4.0"
+  },
+  "build": {
+    "appId": "io.agentdeck.desktop",
+    "productName": "AgentDeck",
+    "asar": false,
+    "directories": {
+      "output": "../../release",
+      "buildResources": "build"
+    },
+    "win": {
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AgentDeck",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico"
+    },
+    "files": [
+      "dist/**",
+      "package.json"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@agentdeck/win-dock",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./catalog": "./src/catalog.ts",
+    "./job": "./src/job.ts",
+    "./types": "./src/types.ts"
+  },
+  "dependencies": {
+    "koffi": "3.4.0"
+  }
+}

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+release/
+coverage/
+test-results/
+playwright-report/
+_work/
+/docs/plans/
+/IMPLEMENTATION_STATUS.md
+/NATIVE_WINDOW_EMBEDDING_PLAN.md
+*.log
+*.sqlite*
+.env
+.env.*
+!.env.example

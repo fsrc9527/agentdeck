@@ -1,0 +1,48 @@
+{
+  "name": "agentdeck",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.3.4",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "pnpm build:core && pnpm --filter @agentdeck/desktop build",
+    "build:core": "node build-core.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter @agentdeck/desktop typecheck",
+    "test": "pnpm build:core && vitest run",
+    "format": "prettier --write \"packages/**/*.{ts,tsx,css,mjs,json}\" \"apps/desktop/**/*.{ts,tsx,css,mjs,json}\" \"scripts/*.mjs\" build-core.mjs package.json tsconfig.json playwright.config.ts vitest.config.ts",
+    "format:check": "prettier --check \"packages/**/*.{ts,tsx,css,mjs,json}\" \"apps/desktop/**/*.{ts,tsx,css,mjs,json}\" \"scripts/*.mjs\" build-core.mjs package.json tsconfig.json playwright.config.ts vitest.config.ts",
+    "hub": "node packages/hub-daemon/dist/main.mjs",
+    "start": "pnpm --filter @agentdeck/desktop start",
+    "dev": "pnpm build && pnpm start",
+    "test:desktop": "playwright test",
+    "test:desktop:live": "node scripts/verify-desktop.mjs",
+    "test:windows:live": "node scripts/verify-desktop.mjs --scenario windows",
+    "test:embedding:live": "node scripts/verify-window-embedding.mjs",
+    "test:apps:live": "node scripts/verify-desktop.mjs --scenario icons",
+    "test:lifecycle:live": "node scripts/verify-desktop.mjs --scenario lifecycle",
+    "test:ime:manual": "node scripts/verify-desktop.mjs --scenario ime",
+    "test:live": "node scripts/verify-native.mjs",
+    "test:history:live": "node scripts/verify-history.mjs",
+    "test:history:cache": "pnpm build:core && node scripts/verify-history-cache.mjs",
+    "test:setup:live": "node scripts/verify-native-setup.mjs",
+    "test:worker:zcode": "node scripts/verify-zcode-worker.mjs",
+    "test:master:live": "node scripts/verify-native-master.mjs",
+    "test:master:goal": "node scripts/verify-native-goal-master.mjs",
+    "test:worktree:live": "node scripts/verify-worktree.mjs",
+    "test:performance": "pnpm build:core && node --expose-gc scripts/verify-snapshots.mjs",
+    "test:package:win": "node scripts/verify-package.mjs",
+    "package:win": "pnpm build && pnpm --filter @agentdeck/desktop package:win"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^22.19.0",
+    "@types/ws": "^8.18.1",
+    "esbuild": "^0.27.3",
+    "prettier": "3.6.2",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.18"
+  }
+}

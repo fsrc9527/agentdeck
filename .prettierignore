@@ -1,0 +1,7 @@
+**/node_modules/
+**/dist/
+apps/desktop/build/
+release/
+test-results/
+_work/
+docs/plans/
