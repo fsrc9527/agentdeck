@@ -15,10 +15,7 @@ test("shows the AgentDeck brand and eight installed Desktop logos in both themes
     native: true,
     isolateNativeConfig: true,
     prepare: (directory) =>
-      writeFileSync(
-        join(directory, "desktop.json"),
-        JSON.stringify({ autoLaunchDesktop: false, theme: "light" }),
-      ),
+      writeFileSync(join(directory, "desktop.json"), JSON.stringify({ alwaysOnTop: false, theme: "light" })),
   });
   const { application, page, directory, admin } = desktop;
   const evidence = new Map<string, DesktopIconEvidence>();
@@ -38,10 +35,10 @@ test("shows the AgentDeck brand and eight installed Desktop logos in both themes
   const output = resolve("_work", "verification");
   mkdirSync(output, { recursive: true });
   try {
-    const brand = page.locator(".brand-mark");
+    const brand = page.locator(".brand img");
     await expect(brand).toBeVisible();
-    await expect(brand).toHaveAttribute("width", "18");
-    await expect(brand).toHaveAttribute("height", "18");
+    await expect(brand).toHaveAttribute("width", "25");
+    await expect(brand).toHaveAttribute("height", "25");
     await expect
       .poll(() =>
         brand.evaluate((node) => {
@@ -53,8 +50,8 @@ test("shows the AgentDeck brand and eight installed Desktop logos in both themes
         }),
       )
       .toBe(true);
-    await page.getByRole("button", { name: "打开 Desktop", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "打开 Desktop", exact: true });
+    await page.getByRole("button", { name: "添加 Desktop", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "添加 Desktop", exact: true });
     await expect(dialog.locator("img.desktop-logo")).toHaveCount(8, { timeout: 34000 });
     const apps = await page.evaluate(() => window.agentdeck.installations());
     expect(apps.map((app) => app.agentType)).toEqual([...nativeSetupTargets]);
@@ -70,38 +67,38 @@ test("shows the AgentDeck brand and eight installed Desktop logos in both themes
     expect(
       shapes.every(([width, height, fit]) => Number(width) > 0 && Number(height) > 0 && fit === "contain"),
     ).toBe(true);
-    await page.screenshot({ path: join(output, "desktop-logos-open-light.png") });
-    await dialog.getByRole("button", { name: "关闭对话框" }).click();
+    await page.screenshot({ path: join(output, "floating-desktop-picker-light.png") });
+    await dialog.getByRole("button", { name: "关闭弹窗" }).click();
     for (const app of apps)
-      await admin("/admin/open", { agentType: app.agentType, displayName: app.name, cwd: directory });
-    const rail = page.getByRole("navigation", { name: "已打开的 Desktop" });
-    await expect(rail.locator("img.desktop-logo")).toHaveCount(8);
-    for (const slot of [1, 2, 3, 4, 5, 6, 7, 8]) {
-      await page.keyboard.press("Control+" + slot);
-      await expect(rail.getByRole("button", { name: apps[slot - 1]?.name, exact: true })).toHaveAttribute(
-        "aria-current",
-        "page",
-      );
-    }
-    await page.getByLabel("协作角色").selectOption("master");
-    await expect(rail.locator('button[aria-current] svg[aria-label="Master"]')).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "当前 Desktop 菜单" }).locator('img[width="16"]'),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "协作中心", exact: true }).click();
-    await expect(page.locator('.team-list img[width="18"]')).toHaveCount(8);
-    await page.screenshot({ path: join(output, "app-brand-light.png") });
+      await admin("/admin/open", {
+        agentType: app.agentType,
+        displayName: app.name,
+        cwd: directory,
+        role: "worker",
+      });
+    const members = page.getByRole("region", { name: "协作成员" });
+    await expect(members.locator("img.desktop-logo")).toHaveCount(8);
+    await page.getByLabel("Codex 角色").selectOption("master");
+    await expect(members.locator('.member-row[data-role="master"] img[data-agent="codex"]')).toBeVisible();
+    await expect(members.locator('.member-row[data-role="worker"]')).toHaveCount(7);
+    await page.screenshot({ path: join(output, "floating-v021-expanded-light.png"), omitBackground: true });
+    await page.getByRole("button", { name: "收起浮窗" }).click();
+    await expect(page.getByRole("button", { name: "展开浮窗" })).toBeVisible();
+    await page.screenshot({ path: join(output, "floating-v021-collapsed-light.png"), omitBackground: true });
     await page.evaluate(() => window.agentdeck.settings({ theme: "dark" }));
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-    await page.screenshot({ path: join(output, "app-brand-dark.png") });
+    await page.screenshot({ path: join(output, "floating-v021-collapsed-dark.png"), omitBackground: true });
+    await page.getByRole("button", { name: "展开浮窗" }).click();
+    await expect(members).toBeVisible();
+    await page.screenshot({ path: join(output, "floating-v021-expanded-dark.png"), omitBackground: true });
     writeFileSync(
-      join(output, "desktop-logos.json"),
+      join(output, "floating-v021-desktop-logos.json"),
       JSON.stringify(
         {
           passed: true,
           timestamp: new Date().toISOString(),
           brandInBothThemes: true,
-          verifiedShortcutCount: 8,
+          members: 8,
           apps: apps.map((app) => ({
             agentType: app.agentType,
             installed: app.installed,

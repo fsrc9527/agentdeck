@@ -1,342 +1,338 @@
-import { useEffect, useState, type ReactNode, type MouseEvent } from "react";
+import { useState, type ButtonHTMLAttributes } from "react";
 import {
+  Activity,
   ArrowUpRight,
   ChevronDown,
-  Crown,
-  FolderOpen,
-  History,
-  Layers3,
+  ChevronsDownUp,
+  CircleHelp,
+  Ellipsis,
+  Link2,
   Loader2,
   Minus,
-  PanelTop,
+  Pin,
   Plus,
-  ScanLine,
+  Send,
   Settings2,
-  Square,
-  Unplug,
   X,
 } from "lucide-react";
-import { isNativeSetupTarget, type AgentInstanceSummary } from "@agentdeck/protocol";
-import { DesktopIcon } from "./DesktopIcon.js";
-import { busStatus, chooseDirectory, message, roleNames, useDeck } from "./store.js";
+import { isNativeSetupTarget, type AgentInstanceSummary, type HubRole } from "@agentdeck/protocol";
 import brandIcon from "../../build/icon.svg?no-inline";
-
-function BrandMark() {
-  return <img className="brand-mark" src={brandIcon} width={18} height={18} alt="" draggable={false} />;
-}
+import type { PanelMode } from "../preload/types.js";
+import { DesktopIcon } from "./DesktopIcon.js";
+import { activeStatuses, busStatus, message, roleNames, taskStatusNames, useDeck } from "./store.js";
 
 export function IconButton({
   title,
-  children,
-  onClick,
-  disabled,
   className = "",
-}: {
-  title: string;
-  children: ReactNode;
-  onClick: () => void;
-  disabled?: boolean;
-  className?: string;
-}) {
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { title: string }) {
   return (
     <button
       type="button"
       className={"icon-button " + className}
       title={title}
       aria-label={title}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {children}
-    </button>
+      {...props}
+    />
   );
 }
-function openMenu(instanceId: string, left: number, top: number) {
-  useDeck.setState({
-    menu: {
-      instanceId,
-      left: Math.max(8, Math.min(left, window.innerWidth - 254)),
-      top: Math.max(43, Math.min(top, window.innerHeight - 295)),
-    },
-  });
-}
-function RoleControl({ agent }: { agent: AgentInstanceSummary }) {
-  const { action, bus } = useDeck();
-  const [busy, setBusy] = useState(false);
-  const target = isNativeSetupTarget(agent.agentType) ? agent.agentType : undefined;
-  const view = target ? bus[target] : undefined;
-  const status = busStatus(agent, view);
-  const enrolled = view?.installed && view.instanceId === agent.instanceId;
+
+function Brand() {
   return (
-    <div className="role-control">
-      {(!target || status.tone !== "pending") && (
-        <i className="bus-dot" data-tone={status.tone} title={status.label} aria-label={status.label} />
-      )}
-      <select
-        aria-label="协作角色"
-        value={agent.hubRole}
-        onChange={(event) => {
-          void action("role", { instanceId: agent.instanceId, role: event.target.value }).catch(() => {});
-        }}
-      >
-        {Object.entries(roleNames).map(([role, label]) => (
-          <option key={role} value={role}>
-            {label}
-          </option>
-        ))}
-      </select>
-      {target && status.tone === "pending" && (
-        <button
-          className="bus-enable"
-          type="button"
-          disabled={busy}
-          title={status.label}
-          onClick={() => {
-            if (view?.conflict) {
-              useDeck.setState({ menu: null, dialog: "settings", busFocusTarget: target });
-              return;
-            }
-            setBusy(true);
-            void action(
-              enrolled ? "setup_reload" : "setup_install",
-              enrolled ? { target } : { target, instanceId: agent.instanceId },
-            )
-              .catch(() => {})
-              .finally(() => setBusy(false));
-          }}
-        >
-          {busy && <Loader2 size={11} className="spin" />}
-          {view?.conflict ? "查看总线设置" : enrolled ? "重连" : "启用总线"}
-        </button>
-      )}
+    <div className="brand">
+      <img src={brandIcon} width={25} height={25} alt="" draggable={false} />
+      <strong>AgentDeck</strong>
     </div>
   );
 }
 
+function changeMode(panelMode: PanelMode) {
+  void window.agentdeck.settings({ panelMode }).catch((error) => useDeck.getState().setError(message(error)));
+}
+
+export function CollapsedPanel() {
+  const tasks = useDeck((state) => state.data.tasks);
+  const error = useDeck((state) => state.error);
+  const approvals = tasks.filter((task) => task.status === "waiting_approval").length;
+  const active = tasks.filter((task) => activeStatuses.has(task.status)).length;
+  const tone = approvals ? "approval" : error ? "error" : active ? "running" : "idle";
+  const label = approvals
+    ? `${approvals} 项待审批`
+    : error
+      ? "需要查看"
+      : active
+        ? `${active} 项进行中`
+        : "待命";
+  return (
+    <header className="titlebar compact-shell" aria-label="AgentDeck 浮条">
+      <Brand />
+      <span className="compact-status" data-tone={tone} role="status" title={error ?? label}>
+        <i aria-hidden="true" />
+        {label}
+      </span>
+      <IconButton
+        title="展开浮窗"
+        className="expand-toggle"
+        aria-expanded={false}
+        data-panel-toggle
+        onClick={() => changeMode("expanded")}
+      >
+        <ChevronDown size={17} />
+      </IconButton>
+    </header>
+  );
+}
+
 export function TitleBar() {
-  const { selectedAgent, data, windows, centerOpen } = useDeck();
-  const selected = data.agents.find((agent) => agent.instanceId === selectedAgent);
-  const binding = windows.bindings.find((binding) => binding.instanceId === selectedAgent);
-  const approved = data.tasks.filter((task) => task.status === "waiting_approval").length;
-  const active = data.tasks.filter((task) => task.status === "running" || task.status === "queued");
-  const latest = active.find((task) => task.latest_step) ?? active[0];
-  const [clock, setClock] = useState(Date.now());
-  useEffect(() => {
-    if (!active.length) return;
-    setClock(Date.now());
-    const timer = setInterval(() => setClock(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [active.length]);
-  const seconds = latest
-    ? Math.max(0, Math.floor((clock - Date.parse(latest.started_at ?? latest.created_at)) / 1000))
-    : 0;
-  const step =
-    latest &&
-    (latest.latest_step?.toolName ?? (latest.status === "queued" ? "排队" : "运行中")) +
-      " · " +
-      seconds +
-      "s";
+  const pinned = useDeck((state) => state.settings.alwaysOnTop);
+  const togglePin = () => {
+    void window.agentdeck
+      .settings({ alwaysOnTop: !pinned })
+      .catch((error) => useDeck.getState().setError(message(error)));
+  };
   return (
     <header className="titlebar">
-      <div className="brand">
-        <BrandMark />
-        <strong>AgentDeck</strong>
-      </div>
-      {selected && (
-        <button
-          className="desktop-menu-trigger"
-          aria-label="当前 Desktop 菜单"
-          onClick={(event) => {
-            if (useDeck.getState().menu) {
-              useDeck.setState({ menu: null });
-              return;
-            }
-            const rect = event.currentTarget.getBoundingClientRect();
-            openMenu(selected.instanceId, rect.left, rect.bottom + 6);
-          }}
-        >
-          <DesktopIcon agentType={selected.agentType} size={16} />
-          <span className="desktop-name">{selected.displayName}</span>
-          <small>
-            {binding?.state === "connected"
-              ? { embedded: "已嵌入", docked: "已贴合", switch_only: "独立窗口" }[binding.mode]
-              : "待捕捉"}
-          </small>
-          <ChevronDown size={13} />
-        </button>
-      )}
-      <div className="title-spacer" />
-      {selected && <RoleControl key={selected.instanceId} agent={selected} />}
-      <button
-        className="center-capsule"
-        data-active={active.length > 0}
-        data-approval={approved > 0}
-        aria-label="协作中心"
-        aria-expanded={centerOpen}
-        aria-controls="collaboration-center"
-        onClick={() => useDeck.setState({ centerOpen: !centerOpen, menu: null })}
-      >
-        {active.length ? <i className="running-dot" /> : <Layers3 size={14} />}
-        <span>{active.length ? "进行中 " + active.length : "协作中心"}</span>
-        {step && <small title={step}>{step}</small>}
-        {approved > 0 ? (
-          <b className="approval-badge">!{approved}</b>
-        ) : (
-          !active.length && <b>{data.agents.length}</b>
-        )}
-      </button>
+      <Brand />
       <div className="window-buttons">
+        <IconButton title="置顶浮窗" aria-pressed={pinned} onClick={togglePin}>
+          <Pin size={15} />
+        </IconButton>
+        <IconButton
+          title="设置"
+          onClick={() => useDeck.setState({ dialog: "settings", busFocusTarget: null })}
+        >
+          <Settings2 size={16} />
+        </IconButton>
         <IconButton title="最小化" onClick={() => void window.agentdeck.window("minimize")}>
           <Minus size={15} />
         </IconButton>
-        <IconButton title="最大化或还原" onClick={() => void window.agentdeck.window("maximize")}>
-          <Square size={12} />
+        <IconButton
+          title="收起浮窗"
+          aria-expanded={true}
+          data-panel-toggle
+          onClick={() => changeMode("collapsed")}
+        >
+          <ChevronsDownUp size={16} />
         </IconButton>
         <IconButton
           title="关闭 AgentDeck"
           className="window-close"
           onClick={() => void window.agentdeck.window("close")}
         >
-          <X size={16} />
+          <X size={17} />
         </IconButton>
       </div>
     </header>
   );
 }
 
-export function Sidebar() {
-  const { data, selectedAgent, setSelected } = useDeck();
+function MasterConnection({ agent }: { agent: AgentInstanceSummary }) {
+  const target = isNativeSetupTarget(agent.agentType) ? agent.agentType : null;
+  const view = useDeck((state) => (target ? state.bus[target] : undefined));
+  const action = useDeck((state) => state.action);
+  const [busy, setBusy] = useState(false);
+  if (!target) return null;
+  if (busStatus(agent, view).tone === "ready")
+    return (
+      <span className="bus-ready">
+        <Link2 size={13} /> 总线已连接
+      </span>
+    );
+  const enrolled = view?.installed && view.instanceId === agent.instanceId;
+  const label = view?.conflict ? "处理连接" : enrolled ? "重连总线" : "连接总线";
   return (
-    <nav className="desktop-rail" aria-label="已打开的 Desktop">
-      <div className="rail-items">
-        {data.agents.map((agent, index) => {
-          const title = agent.displayName + (index < 8 ? " · Ctrl+" + (index + 1) : "");
-          return (
-            <button
-              key={agent.instanceId}
-              aria-label={agent.displayName}
-              title={title}
-              aria-current={agent.instanceId === selectedAgent ? "page" : undefined}
-              onClick={() => setSelected(agent.instanceId)}
-              onContextMenu={(event: MouseEvent) => {
-                event.preventDefault();
-                openMenu(agent.instanceId, event.clientX, event.clientY);
-              }}
-              className="rail-entry"
-              data-agent={agent.agentType}
-            >
-              <DesktopIcon agentType={agent.agentType} size={28} />
-              {agent.hubRole === "master" && <Crown className="rail-crown" size={13} aria-label="Master" />}
-              {agent.status === "running" && <i className="rail-status running-dot" />}
-              {agent.status === "waiting_approval" && <i className="rail-status approval-dot" />}
-            </button>
-          );
-        })}
-      </div>
-      <div className="rail-footer">
-        <IconButton title="打开 Desktop" onClick={() => useDeck.setState({ dialog: "open", menu: null })}>
-          <Plus size={21} />
-        </IconButton>
-        <IconButton
-          title="设置"
-          onClick={() => useDeck.setState({ dialog: "settings", busFocusTarget: null, menu: null })}
-        >
-          <Settings2 size={18} />
-        </IconButton>
-      </div>
-    </nav>
+    <button
+      className="bus-enable"
+      title={view?.conflict ?? view?.runtime?.message ?? "在 Master 的原应用中启用 AgentDeck 协作工具"}
+      disabled={busy}
+      onClick={() => {
+        if (view?.conflict) {
+          useDeck.setState({ dialog: "settings", busFocusTarget: target });
+          return;
+        }
+        setBusy(true);
+        void action(enrolled ? "setup_reload" : "setup_install", { target, instanceId: agent.instanceId })
+          .catch(() => {})
+          .finally(() => setBusy(false));
+      }}
+    >
+      {busy ? <Loader2 size={13} className="spin" /> : <Link2 size={13} />}
+      {label}
+    </button>
   );
 }
 
-export function DesktopMenu() {
-  const { menu, data, windows, action, windowAction, showHistory } = useDeck();
-  const agent = data.agents.find((agent) => agent.instanceId === menu?.instanceId);
-  if (!menu || !agent) return null;
-  const instanceId = agent.instanceId;
-  const binding = windows.bindings.find((binding) => binding.instanceId === instanceId);
-  const close = () => useDeck.setState({ menu: null });
-  const perform = (run: () => unknown) => {
-    close();
-    void run();
-  };
+function AgentRow({ agent }: { agent: AgentInstanceSummary }) {
+  const { data, action, openDesktop } = useDeck();
+  const [busy, setBusy] = useState(false);
+  const queued = data.tasks.some(
+    (task) => task.target_instance_id === agent.instanceId && task.status === "queued",
+  );
+  const state = agent.status === "idle" && queued ? "queued" : agent.status;
+  const status = {
+    idle: "空闲",
+    running: "执行中",
+    queued: "排队中",
+    waiting_approval: "待审批",
+    error: "异常",
+  }[state];
   return (
-    <>
-      <div className="menu-backdrop" onPointerDown={close} />
-      <section
-        className="desktop-menu"
-        role="dialog"
-        aria-label={agent.displayName + " 窗口操作"}
-        style={{ left: menu.left, top: menu.top }}
+    <li
+      className="member-row"
+      data-role={agent.hubRole}
+      data-agent={agent.agentType}
+      aria-label={agent.displayName}
+    >
+      <DesktopIcon agentType={agent.agentType} size={32} />
+      <div className="member-label">
+        <strong title={agent.displayName}>{agent.displayName}</strong>
+        <span className="member-status" data-status={state}>
+          <i aria-hidden="true" />
+          {status}
+          {agent.runningTaskCount > 1 && " · " + agent.runningTaskCount}
+        </span>
+      </div>
+      <div className="role-field">
+        <select
+          className="member-role"
+          aria-label={agent.displayName + " 角色"}
+          value={agent.hubRole}
+          disabled={busy}
+          onChange={(event) => {
+            setBusy(true);
+            void action("role", { instanceId: agent.instanceId, role: event.target.value as HubRole })
+              .catch(() => {})
+              .finally(() => setBusy(false));
+          }}
+        >
+          {["off", "read_only"].includes(agent.hubRole) && (
+            <option value={agent.hubRole}>{roleNames[agent.hubRole]}</option>
+          )}
+          <option value="master">Master</option>
+          <option value="worker">Worker</option>
+        </select>
+        <ChevronDown size={13} aria-hidden="true" />
+      </div>
+      {agent.agentType !== "mock" && (
+        <IconButton title={"打开 " + agent.displayName} onClick={() => void openDesktop(agent.instanceId)}>
+          <ArrowUpRight size={16} />
+        </IconButton>
+      )}
+      <IconButton
+        title={agent.displayName + " 详情"}
+        onClick={() => useDeck.setState({ dialog: "member", memberId: agent.instanceId })}
       >
-        <RoleControl agent={agent} />
-        {binding && (
-          <button
-            onClick={() =>
-              perform(() =>
-                windowAction({
-                  action: "mode",
-                  instanceId,
-                  mode: binding.preference === "switch_only" ? undefined : "switch_only",
-                }),
-              )
-            }
-          >
-            <PanelTop size={15} />
-            {binding.preference === "switch_only" ? "嵌入到主界面" : "拆分为独立窗口"}
-          </button>
-        )}
-        {binding && binding.mode !== "embedded" && binding.preference === "embedded" && (
-          <button
-            onClick={() => perform(() => windowAction({ action: "mode", instanceId, mode: "embedded" }))}
-          >
-            <PanelTop size={15} />
-            重试嵌入
-          </button>
-        )}
-        {binding && (
-          <button onClick={() => perform(() => windowAction({ action: "activate", instanceId }))}>
-            <ArrowUpRight size={15} />
-            聚焦原窗口
-          </button>
-        )}
-        {!binding && (
-          <button onClick={() => perform(() => windowAction({ action: "capture", instanceId }))}>
-            <ScanLine size={15} />
-            自动捕捉
-          </button>
-        )}
-        <button onClick={() => useDeck.setState({ menu: null, dialog: "picker", pickerAgent: instanceId })}>
-          <PanelTop size={15} />
-          {binding ? "切换其他窗口" : "手动选择窗口"}
+        <Ellipsis size={17} />
+      </IconButton>
+      {agent.hubRole === "master" && isNativeSetupTarget(agent.agentType) && (
+        <div className="master-connection">
+          <MasterConnection agent={agent} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+export function Team() {
+  const { agents } = useDeck((state) => state.data);
+  const master = agents.find((agent) => agent.hubRole === "master");
+  const workers = agents.filter((agent) => agent.hubRole === "worker");
+  const other = agents.filter((agent) => agent !== master && agent.hubRole !== "worker");
+  return (
+    <section className="team" aria-label="协作成员">
+      <div className="section-heading">
+        <h1>协作成员</h1>
+        <button className="secondary small add-desktop" onClick={() => useDeck.setState({ dialog: "open" })}>
+          <Plus size={15} /> 添加 Desktop
         </button>
-        <button onClick={() => showHistory(instanceId)}>
-          <History size={15} />
-          查看同步会话记录
-        </button>
-        <button
-          title={agent.workspaceCwd ?? undefined}
-          onClick={() =>
-            perform(async () => {
-              try {
-                const cwd = await chooseDirectory();
-                if (cwd) await action("workspace", { instanceId, cwd });
-              } catch (error) {
-                useDeck.getState().setError(message(error));
-              }
-            })
-          }
-        >
-          <FolderOpen size={15} />
-          设置委派工作目录
-        </button>
-        <button
-          className="stop"
-          onClick={() => perform(() => action("close", { instanceId }).catch(() => {}))}
-        >
-          <Unplug size={15} />
-          关闭实例并恢复窗口
-        </button>
-      </section>
-    </>
+      </div>
+      <h2>指挥员</h2>
+      {master ? (
+        <ul className="member-list master-list">
+          <AgentRow agent={master} />
+        </ul>
+      ) : (
+        <p className="member-placeholder">
+          <CircleHelp size={15} />{" "}
+          {agents.length ? "将一个成员的角色设为 Master" : "添加一个 Desktop 作为 Master"}
+        </p>
+      )}
+      <h2>
+        工作员 <small>{workers.length}</small>
+      </h2>
+      {workers.length ? (
+        <ul className="member-list">
+          {workers.map((agent) => (
+            <AgentRow key={agent.instanceId} agent={agent} />
+          ))}
+        </ul>
+      ) : (
+        <p className="member-placeholder">添加 Worker 后即可派发任务</p>
+      )}
+      {other.length > 0 && (
+        <>
+          <h2>其他成员</h2>
+          <ul className="member-list">
+            {other.map((agent) => (
+              <AgentRow key={agent.instanceId} agent={agent} />
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function TaskPreview() {
+  const { tasks, agents } = useDeck((state) => state.data);
+  const task =
+    tasks.find((task) => task.status === "waiting_approval") ??
+    tasks.find((task) => activeStatuses.has(task.status)) ??
+    tasks[0];
+  if (!task) return null;
+  const worker = agents.find((agent) => agent.instanceId === task.target_instance_id);
+  const label = taskStatusNames[task.status];
+  return (
+    <button
+      className="task-preview"
+      onClick={() => useDeck.setState({ centerOpen: true, centerTab: "activity" })}
+    >
+      <Activity size={16} />
+      <span>
+        <strong>{task.prompt}</strong>
+        <small>
+          {worker?.displayName ?? "任务"} · {label}
+        </small>
+      </span>
+      <ArrowUpRight size={15} />
+    </button>
+  );
+}
+
+export function PanelFooter() {
+  const { data, centerOpen } = useDeck();
+  const count = data.tasks.filter((task) => activeStatuses.has(task.status)).length;
+  const approvals = data.tasks.filter((task) => task.status === "waiting_approval").length;
+  return (
+    <footer className="panel-footer">
+      <button
+        className="secondary center-capsule"
+        aria-label="协作中心"
+        aria-expanded={centerOpen}
+        aria-controls="collaboration-center"
+        data-active={count > 0}
+        data-approval={approvals > 0}
+        onClick={() => useDeck.setState({ centerOpen: true, centerTab: "activity" })}
+      >
+        <Activity size={16} /> 活动 {count > 0 && <span className="activity-count">{count}</span>}
+      </button>
+      <button
+        className="primary"
+        disabled={!data.agents.some((agent) => agent.hubRole === "worker")}
+        onClick={() => useDeck.setState({ dialog: "dispatch", dispatchTarget: null })}
+      >
+        <Send size={14} /> 派任务
+      </button>
+    </footer>
   );
 }

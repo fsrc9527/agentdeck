@@ -45,7 +45,7 @@ it("gates operator tools by capability and gives delegated workers no desktop bu
     await hub.engine.wait([directAg.task_id], "all", 5);
     expect(antigravity.requests[0]?.hub).toBeUndefined();
     hub.setRole(cx.instanceId, "master");
-    expect(hub.registry.summary(ag.instanceId).hubRole).toBe("read_only");
+    expect(hub.registry.summary(ag.instanceId).hubRole).toBe("worker");
     const directCx = await hub.admin("send", { instance_id: cx.instanceId, prompt: "Codex operator run" });
     await hub.engine.wait([directCx.task_id], "all", 5);
     expect(codex.requests[0]?.hub?.token).toBeTruthy();

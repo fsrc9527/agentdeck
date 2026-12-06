@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import { discoverDesktops } from "@agentdeck/win-dock/catalog";
+import { discoverDesktops } from "@agentdeck/windows/catalog";
 import { AcpAdapter } from "../acp-base/adapter.js";
 import { executable, findExecutable } from "../process.js";
 import type { WarmPool } from "../warm-pool.js";

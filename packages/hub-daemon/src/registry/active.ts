@@ -3,7 +3,13 @@ import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
 import type { AdapterRegistry } from "@agentdeck/adapters";
-import { HubError, type AgentInstanceSummary, type HubIdentity, type HubRole } from "@agentdeck/protocol";
+import {
+  HubError,
+  hubRoles,
+  type AgentInstanceSummary,
+  type HubIdentity,
+  type HubRole,
+} from "@agentdeck/protocol";
 import { Store, now } from "../db/store.js";
 import { forgetSecret, registerSecret } from "../db/redact.js";
 
@@ -23,8 +29,16 @@ export class ActiveRegistry {
     readonly multipleMasters = false,
   ) {}
 
-  open(input: { agentType: string; cwd?: string; displayName?: string; instanceId?: string }) {
+  open(input: {
+    agentType: string;
+    cwd?: string;
+    displayName?: string;
+    instanceId?: string;
+    role?: HubRole;
+  }) {
     this.adapters.get(input.agentType);
+    const role = input.role ?? "off";
+    this.validateRole(role);
     const instanceId = input.instanceId ?? `${input.agentType}:${randomUUID().slice(0, 8)}`;
     const previous = this.store.instance(instanceId);
     if (previous?.is_open)
@@ -46,20 +60,24 @@ export class ActiveRegistry {
       }
     }
     const token = this.issue({ instanceId });
-    this.store.run(
-      `INSERT INTO agent_instances(instance_id,agent_type,display_name,is_open,hub_role,workspace_cwd,history_cwd,auth_token_hash,updated_at,sort_order)
-      VALUES(?,?,?,1,'off',?,?,?,?,(SELECT COALESCE(MAX(sort_order)+1,0) FROM agent_instances))
-      ON CONFLICT(instance_id) DO UPDATE SET is_open=1,hub_role='off',workspace_cwd=excluded.workspace_cwd,
-      history_cwd=excluded.history_cwd,auth_token_hash=excluded.auth_token_hash,updated_at=excluded.updated_at`,
-      instanceId,
-      input.agentType,
-      input.displayName ?? input.agentType,
-      cwd,
-      input.cwd ? cwd : (previous?.history_cwd ?? null),
-      hash(token),
-      now(),
-    );
-    this.store.audit("human", "open", instanceId);
+    this.store.transaction(() => {
+      this.transferMaster(role, instanceId);
+      this.store.run(
+        `INSERT INTO agent_instances(instance_id,agent_type,display_name,is_open,hub_role,workspace_cwd,history_cwd,auth_token_hash,updated_at,sort_order)
+        VALUES(?,?,?,1,?,?,?,?,?,(SELECT COALESCE(MAX(sort_order)+1,0) FROM agent_instances))
+        ON CONFLICT(instance_id) DO UPDATE SET is_open=1,hub_role=excluded.hub_role,workspace_cwd=excluded.workspace_cwd,
+        history_cwd=excluded.history_cwd,auth_token_hash=excluded.auth_token_hash,updated_at=excluded.updated_at`,
+        instanceId,
+        input.agentType,
+        input.displayName ?? input.agentType,
+        role,
+        cwd,
+        input.cwd ? cwd : (previous?.history_cwd ?? null),
+        hash(token),
+        now(),
+      );
+      this.store.audit("human", "open", instanceId, { role });
+    });
     return this.summary(instanceId);
   }
 
@@ -127,7 +145,7 @@ export class ActiveRegistry {
       throw new HubError(
         "AGENT_NOT_OPEN",
         `Agent ${id} is outside the active pool.`,
-        "Open it explicitly in the sidebar.",
+        "Add it explicitly to the collaboration panel.",
       );
     return instance;
   }
@@ -148,11 +166,9 @@ export class ActiveRegistry {
 
   setRole(id: string, role: HubRole) {
     this.requireOpen(id);
+    this.validateRole(role);
     this.store.transaction(() => {
-      if (role === "master" && !this.multipleMasters)
-        this.store.run(
-          "UPDATE agent_instances SET hub_role='read_only' WHERE is_open=1 AND hub_role='master'",
-        );
+      this.transferMaster(role, id);
       this.store.run(
         "UPDATE agent_instances SET hub_role=?,updated_at=? WHERE instance_id=?",
         role,
@@ -162,6 +178,20 @@ export class ActiveRegistry {
       this.store.audit("human", "set_role", id, { role });
     });
     return this.summary(id);
+  }
+
+  private validateRole(role: HubRole) {
+    if (!hubRoles.includes(role))
+      throw new HubError("INVALID_ROLE", "Choose a supported collaboration role.");
+  }
+
+  private transferMaster(role: HubRole, nextId: string) {
+    if (role === "master" && !this.multipleMasters)
+      this.store.run(
+        "UPDATE agent_instances SET hub_role='worker',updated_at=? WHERE is_open=1 AND hub_role='master' AND instance_id<>?",
+        now(),
+        nextId,
+      );
   }
 
   close(id: string) {

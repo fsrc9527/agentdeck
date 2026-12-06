@@ -149,9 +149,9 @@ importers:
       '@agentdeck/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
-      '@agentdeck/win-dock':
+      '@agentdeck/windows':
         specifier: workspace:*
-        version: link:../../packages/win-dock
+        version: link:../../packages/windows
       '@fontsource-variable/inter':
         specifier: ^5.2.8
         version: 5.3.0
@@ -212,9 +212,9 @@ importers:
       '@agentdeck/protocol':
         specifier: workspace:*
         version: link:../protocol
-      '@agentdeck/win-dock':
+      '@agentdeck/windows':
         specifier: workspace:*
-        version: link:../win-dock
+        version: link:../windows
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.207
         version: 0.3.207(@anthropic-ai/sdk@1.14.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@7.2.0)(zod@4.6.7))(zod@4.6.7)
@@ -239,9 +239,9 @@ importers:
       '@agentdeck/protocol':
         specifier: workspace:*
         version: link:../protocol
-      '@agentdeck/win-dock':
+      '@agentdeck/windows':
         specifier: workspace:*
-        version: link:../win-dock
+        version: link:../windows
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.207
         version: 0.3.207(@anthropic-ai/sdk@1.14.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@7.2.0)(zod@4.6.7))(zod@4.6.7)
@@ -278,7 +278,7 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
-  packages/win-dock:
+  packages/windows:
     dependencies:
       koffi:
         specifier: 3.4.0

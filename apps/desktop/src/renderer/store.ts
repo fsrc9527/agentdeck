@@ -1,13 +1,24 @@
 import { create } from "zustand";
-import type { AgentInstanceSummary, HubRole, NativeSetupTarget, NativeSetupView } from "@agentdeck/protocol";
 import type {
-  DesktopSettings,
-  DesktopState,
-  NativeWindowRequest,
-  NativeWindowsState,
-} from "../preload/types.js";
+  AgentInstanceSummary,
+  DispatchTask,
+  HubRole,
+  NativeSetupTarget,
+  NativeSetupView,
+} from "@agentdeck/protocol";
+import type { DesktopInstallation, DesktopSettings, DesktopState } from "../preload/types.js";
 
 export const activeStatuses = new Set(["queued", "running", "waiting_approval"]);
+export const taskStatusNames: Record<DispatchTask["status"], string> = {
+  queued: "排队中",
+  waiting_approval: "待审批",
+  running: "进行中",
+  succeeded: "已完成",
+  failed: "失败",
+  cancelled: "已停止",
+  timed_out: "超时",
+  disconnected: "已断开",
+};
 export const agentNames: Record<string, string> = {
   antigravity: "Antigravity",
   codex: "Codex",
@@ -23,7 +34,8 @@ type CenterTab = "activity" | "board" | "changes" | "history";
 
 interface AppState {
   data: DesktopState;
-  windows: NativeWindowsState;
+  installations: DesktopInstallation[];
+  detecting: boolean;
   bus: Partial<Record<NativeSetupTarget, NativeSetupView>>;
   selectedAgent: string | null;
   error: string | null;
@@ -32,15 +44,15 @@ interface AppState {
   centerTab: CenterTab;
   newApprovalId: string | null;
   historyTarget: { instanceId: string; sessionId?: string } | null;
-  dialog: "open" | "settings" | "picker" | null;
+  dialog: "open" | "settings" | "member" | "dispatch" | null;
   busFocusTarget: NativeSetupTarget | null;
-  menu: { instanceId: string; left: number; top: number } | null;
-  pickerAgent: string | null;
-  choosingDirectory: boolean;
+  memberId: string | null;
+  dispatchTarget: { instanceId: string; sessionId?: string } | null;
   reviewWorktreeId: string | null;
   refresh(): Promise<void>;
   action(action: string, input: unknown): Promise<any>;
-  windowAction(input: NativeWindowRequest): Promise<void>;
+  detectInstallations(refresh?: boolean): Promise<void>;
+  openDesktop(id: string): Promise<void>;
   setSelected(id: string): void;
   showHistory(instanceId: string, sessionId?: string): void;
   setError(error: string | null): void;
@@ -61,27 +73,28 @@ export function busStatus(agent: AgentInstanceSummary, view?: NativeSetupView) {
   };
 }
 export const roleNames: Record<HubRole, string> = {
-  off: "独立工作",
-  read_only: "只读协作",
-  master: "Master · 主控调度",
+  off: "未分配",
+  read_only: "观察",
+  worker: "Worker",
+  master: "Master",
 };
 
 export const useDeck = create<AppState>((set, get) => ({
   data: { agents: [], recentInstances: [], sessions: [], tasks: [], worktrees: [], board: [], sequence: -1 },
-  windows: { supported: true, bindings: [], captures: {}, icons: {} },
+  installations: [],
+  detecting: false,
   bus: {},
   selectedAgent: null,
   error: null,
-  settings: { theme: "system", autoLaunchDesktop: true },
+  settings: { theme: "system", alwaysOnTop: true, panelMode: "expanded" },
   centerOpen: false,
   centerTab: "activity",
   newApprovalId: null,
   historyTarget: null,
   dialog: null,
   busFocusTarget: null,
-  menu: null,
-  pickerAgent: null,
-  choosingDirectory: false,
+  memberId: null,
+  dispatchTarget: null,
   reviewWorktreeId: null,
   async refresh() {
     try {
@@ -117,19 +130,29 @@ export const useDeck = create<AppState>((set, get) => ({
       throw error;
     }
   },
-  async windowAction(input) {
+  async detectInstallations(refresh) {
+    if (get().detecting) return;
+    set({ detecting: true });
     try {
-      set({ windows: await window.agentdeck.nativeWindows(input) });
+      set({ installations: await window.agentdeck.installations(refresh) });
+    } catch (error) {
+      set({ error: message(error) });
+    } finally {
+      set({ detecting: false });
+    }
+  },
+  async openDesktop(id) {
+    try {
+      await window.agentdeck.openDesktop(id);
     } catch (error) {
       set({ error: message(error) });
     }
   },
   setSelected(id) {
-    set({ selectedAgent: id, menu: null });
-    void get().windowAction({ action: "select", instanceId: id });
+    set({ selectedAgent: id });
   },
   showHistory(instanceId, sessionId) {
-    set({ centerOpen: true, centerTab: "history", menu: null, historyTarget: { instanceId, sessionId } });
+    set({ centerOpen: true, centerTab: "history", historyTarget: { instanceId, sessionId } });
   },
   setError: (error) => set({ error }),
 }));
@@ -138,14 +161,6 @@ export function message(error: unknown) {
   return error instanceof Error
     ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, "")
     : String(error);
-}
-export async function chooseDirectory() {
-  useDeck.setState({ choosingDirectory: true });
-  try {
-    return await window.agentdeck.chooseDirectory();
-  } finally {
-    useDeck.setState({ choosingDirectory: false });
-  }
 }
 export function subscribeToHub() {
   let refreshTimer: ReturnType<typeof setTimeout> | undefined,
@@ -165,16 +180,12 @@ export function subscribeToHub() {
     useDeck.setState({ settings });
   };
   void useDeck.getState().refresh();
-  void useDeck.getState().windowAction({ action: "state" });
+  void useDeck.getState().detectInstallations();
   void refreshBus();
   void window.agentdeck.settings().then(settings);
   const unsubscribe = window.agentdeck.onEvent((event) => {
     if (event.type === "settings") {
       settings(event.data as DesktopSettings);
-      return;
-    }
-    if (event.type === "native-windows") {
-      void useDeck.getState().windowAction({ action: "state" });
       return;
     }
     if (event.type === "navigate" && event.instanceId) useDeck.getState().setSelected(event.instanceId);

@@ -5,7 +5,7 @@ import { delimiter, extname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { HubError } from "@agentdeck/protocol";
-import { createProcessJob } from "@agentdeck/win-dock/job";
+import { createProcessJob } from "@agentdeck/windows/job";
 
 export const executeFile = promisify(execFile);
 

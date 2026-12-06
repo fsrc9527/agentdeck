@@ -4,6 +4,30 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { launchDesktop } from "./support.js";
 
+test("reopens at the same floating position and size after a normal close", async () => {
+  const first = await launchDesktop();
+  let reopened: Awaited<ReturnType<typeof launchDesktop>> | undefined;
+  const measure = async (desktop: typeof first) => {
+    const host = await desktop.application.browserWindow(desktop.page);
+    await expect.poll(() => host.evaluate((window) => window.isVisible())).toBe(true);
+    return host.evaluate((window) => window.getContentBounds());
+  };
+  try {
+    const previous = await measure(first);
+    await first.close({ preserveDirectory: true });
+    reopened = await launchDesktop(1500, { reuseDirectory: first.directory });
+    const current = await measure(reopened);
+    for (const key of ["x", "y", "width", "height"] as const)
+      expect(Math.abs(current[key] - previous[key])).toBeLessThanOrEqual(1);
+  } finally {
+    try {
+      await reopened?.close();
+    } finally {
+      await first.close();
+    }
+  }
+});
+
 test("closing the single main window stops the Hub even while a task is running", async () => {
   const desktop = await launchDesktop(20000);
   try {

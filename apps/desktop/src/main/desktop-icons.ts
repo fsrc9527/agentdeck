@@ -45,9 +45,6 @@ export class DesktopIcons {
     private readonly loadExeResource?: (path: string) => IconImage | undefined,
   ) {}
 
-  has(agentType: string) {
-    return this.icons.has(agentType);
-  }
   snapshot() {
     return Object.fromEntries(this.icons);
   }

@@ -32,7 +32,6 @@ test("connects a native Antigravity Master to imported Codex history, approves a
   let restored = true;
 
   try {
-    await page.evaluate(() => window.agentdeck.settings({ autoLaunchDesktop: false }));
     const native = (await admin("/admin/installations")).adapters.find(
       (adapter: any) => adapter.agentType === "codex",
     );
@@ -129,7 +128,7 @@ test("connects a native Antigravity Master to imported Codex history, approves a
     const row = settings.locator(".bus-row").filter({ has: page.getByText("Antigravity", { exact: true }) });
     await row.getByRole("button", { name: "一键启用" }).click();
     await expect(row).toContainText("协作总线已连通", { timeout: 30000 });
-    await settings.getByRole("button", { name: "关闭对话框" }).click();
+    await settings.getByRole("button", { name: "关闭弹窗" }).click();
 
     const signal = AbortSignal.timeout(140000);
     client = await control.AntigravityClient.discover(signal);

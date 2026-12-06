@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { discoverDesktops } from "@agentdeck/win-dock/catalog";
+import { discoverDesktops } from "@agentdeck/windows/catalog";
 import { parse } from "jsonc-parser";
 import { AcpAdapter } from "../acp-base/adapter.js";
 import { executable, executeFile, findExecutable, invocation } from "../process.js";

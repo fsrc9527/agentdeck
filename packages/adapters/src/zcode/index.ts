@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HubError, type AgentCapabilities, type NormalizedToolStep } from "@agentdeck/protocol";
-import { discoverDesktops, matchesDesktop } from "@agentdeck/win-dock/catalog";
+import { discoverDesktops, matchesDesktop } from "@agentdeck/windows/catalog";
 import { SqliteSessionHistory } from "../history/sqlite.js";
 import { toolKind } from "../history/transcript.js";
 import { JsonRpcProcess } from "../json-rpc.js";

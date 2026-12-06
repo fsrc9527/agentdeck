@@ -1,9 +1,9 @@
 import { desktopIconContent } from "../preload/desktop-icon.js";
 import { useDeck } from "./store.js";
 
-export function DesktopIcon({ agentType, size, icon }: { agentType: string; size: number; icon?: string }) {
-  const cached = useDeck((state) => state.windows.icons[agentType]);
-  const content = desktopIconContent(agentType, cached ?? icon);
+export function DesktopIcon({ agentType, size }: { agentType: string; size: number }) {
+  const icon = useDeck((state) => state.installations.find((entry) => entry.agentType === agentType)?.icon);
+  const content = desktopIconContent(agentType, icon);
   if (content.url)
     return (
       <img

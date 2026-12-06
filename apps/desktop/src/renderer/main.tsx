@@ -1,56 +1,50 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { AlertCircle, X } from "lucide-react";
 import "@fontsource-variable/inter";
 import "./styles.css";
 import { CollaborationCenter } from "./CollaborationCenter.js";
-import { DesktopStage } from "./DesktopStage.js";
-import { Dialogs } from "./Dialogs.js";
-import { DesktopMenu, IconButton, Sidebar, TitleBar } from "./Shell.js";
+import { Dialogs, closeDialog } from "./Dialogs.js";
+import { CollapsedPanel, IconButton, PanelFooter, TaskPreview, Team, TitleBar } from "./Shell.js";
 import { WorktreeReviewDialog } from "./Worktrees.js";
 import { subscribeToHub, useDeck } from "./store.js";
 
 function App() {
   const error = useDeck((state) => state.error);
+  const mode = useDeck((state) => state.settings.panelMode);
+  const previousMode = useRef(mode);
   useEffect(subscribeToHub, []);
   useEffect(() => {
+    if (previousMode.current === mode) return;
+    previousMode.current = mode;
+    document.querySelector<HTMLButtonElement>("[data-panel-toggle]")?.focus();
+  }, [mode]);
+  useEffect(() => {
     const keys = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
       const state = useDeck.getState();
-      if (event.key === "Escape") {
-        if (state.reviewWorktreeId) useDeck.setState({ reviewWorktreeId: null });
-        else if (state.dialog) useDeck.setState({ dialog: null, pickerAgent: null, busFocusTarget: null });
-        else if (state.menu) useDeck.setState({ menu: null });
-        else if (state.centerOpen) useDeck.setState({ centerOpen: false });
-      }
-      if (
-        event.ctrlKey &&
-        !event.altKey &&
-        !event.shiftKey &&
-        /^[1-8]$/.test(event.key) &&
-        !state.dialog &&
-        !state.reviewWorktreeId &&
-        !state.choosingDirectory
-      ) {
-        const agent = state.data.agents[Number(event.key) - 1];
-        if (agent) {
-          event.preventDefault();
-          useDeck.setState({ centerOpen: false });
-          state.setSelected(agent.instanceId);
-        }
-      }
+      if (state.reviewWorktreeId) useDeck.setState({ reviewWorktreeId: null });
+      else if (state.dialog) closeDialog();
+      else if (state.centerOpen) useDeck.setState({ centerOpen: false });
     };
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
   }, []);
+  if (mode === "collapsed")
+    return (
+      <div className="app collapsed">
+        <CollapsedPanel />
+      </div>
+    );
   return (
     <div className="app">
       <TitleBar />
-      <div className="desktop-body">
-        <Sidebar />
-        <DesktopStage />
-      </div>
+      <main className="panel-content">
+        <Team />
+        <TaskPreview />
+      </main>
+      <PanelFooter />
       <CollaborationCenter />
-      <DesktopMenu />
       <Dialogs />
       <WorktreeReviewDialog />
       {error && (
@@ -66,4 +60,14 @@ function App() {
   );
 }
 
+const startup = new URLSearchParams(location.search);
+const startupTheme = startup.get("theme");
+useDeck.setState(({ settings }) => ({
+  settings: {
+    ...settings,
+    panelMode: startup.get("panel") === "collapsed" ? "collapsed" : "expanded",
+    theme: startupTheme === "dark" || startupTheme === "light" ? startupTheme : "system",
+  },
+}));
+document.documentElement.dataset.theme = useDeck.getState().settings.theme;
 createRoot(document.getElementById("root")!).render(<App />);

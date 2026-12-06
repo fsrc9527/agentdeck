@@ -2,7 +2,8 @@ import { z } from "zod";
 
 export type * from "./worktrees.js";
 
-export type HubRole = "off" | "read_only" | "master";
+export const hubRoles = ["off", "read_only", "worker", "master"] as const;
+export type HubRole = (typeof hubRoles)[number];
 export type TaskStatus =
   | "queued"
   | "waiting_approval"

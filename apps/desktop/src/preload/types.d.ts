@@ -8,45 +8,6 @@ import type {
   SessionMeta,
   WorktreeSummary,
 } from "@agentdeck/protocol";
-import type {
-  Rectangle,
-  NativeDockMode,
-  NativeWindow,
-  NativeWindowIdentity,
-  NativeDockView,
-} from "@agentdeck/win-dock/types";
-
-export type NativeWindowRequest =
-  | { action: "state" }
-  | { action: "list"; instanceId: string; all?: boolean }
-  | {
-      action: "attach";
-      instanceId: string;
-      window: NativeWindowIdentity;
-      mode?: NativeDockMode;
-      allowOther?: boolean;
-    }
-  | { action: "detach" | "activate" | "select" | "cancel_capture"; instanceId: string }
-  | { action: "capture"; instanceId: string; launch?: boolean }
-  | { action: "mode"; instanceId: string; mode?: NativeDockMode }
-  | { action: "layout"; instanceId: string | null; rectangle?: NativeViewport; visible: boolean };
-
-export interface NativeViewport extends Rectangle {
-  rightInset: number;
-  bottomInset: number;
-}
-export interface CaptureStatus {
-  state: "searching" | "launching" | "missing";
-  message?: string;
-}
-export interface NativeWindowsState {
-  supported: boolean;
-  error?: string;
-  bindings: NativeDockView[];
-  captures: Record<string, CaptureStatus>;
-  icons: Record<string, string>;
-  windows?: NativeWindow[];
-}
 
 export interface DesktopState {
   agents: AgentInstanceSummary[];
@@ -67,8 +28,10 @@ export interface DesktopState {
 }
 export interface DesktopSettings {
   theme: "system" | "dark" | "light";
-  autoLaunchDesktop: boolean;
+  alwaysOnTop: boolean;
+  panelMode: PanelMode;
 }
+export type PanelMode = "expanded" | "collapsed";
 export interface DesktopInstallation {
   agentType: string;
   name: string;
@@ -76,14 +39,14 @@ export interface DesktopInstallation {
   icon?: string;
 }
 export interface AgentDeckBridge {
-  nativeWindows(input: NativeWindowRequest): Promise<NativeWindowsState>;
   state(): Promise<DesktopState>;
   action(action: string, input: unknown): Promise<any>;
-  installations(): Promise<DesktopInstallation[]>;
+  installations(refresh?: boolean): Promise<DesktopInstallation[]>;
+  openDesktop(instanceId: string): Promise<void>;
   bus(): Promise<Partial<Record<NativeSetupTarget, NativeSetupView>>>;
   chooseDirectory(): Promise<string | null>;
   onEvent(callback: (event: HubEvent) => void): () => void;
-  window(action: "minimize" | "maximize" | "close" | "show"): Promise<void>;
+  window(action: "minimize" | "close"): Promise<void>;
   settings(values?: Partial<DesktopSettings>): Promise<DesktopSettings>;
 }
 declare global {

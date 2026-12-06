@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import type { AdapterTurnRequest } from "../src/types.js";
 
 const calls = vi.hoisted(() => [] as Array<{ method: string; params: any }>);
-vi.mock("../../win-dock/src/catalog.js", () => ({
+vi.mock("../../windows/src/catalog.js", () => ({
   discoverDesktops: async () => [{ agentType: "zcode", executablePath: "D:/Fixture/ZCode.exe" }],
   matchesDesktop: (_type: string, path: string) => path.endsWith("ZCode.exe"),
 }));

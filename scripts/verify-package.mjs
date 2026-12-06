@@ -20,30 +20,39 @@ import { parseArgs, promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { nativeControl } from "./native-control.mjs";
 
-assert.equal(process.platform, "win32", "The NSIS installation verifier requires Windows.");
+assert.equal(process.platform, "win32", "The package verifier requires Windows.");
 const { values } = parseArgs({
-  options: { "runtime-only": { type: "boolean" }, "seven-zip": { type: "string" } },
+  options: {
+    portable: { type: "boolean" },
+    "runtime-only": { type: "boolean" },
+    "seven-zip": { type: "string" },
+  },
 });
 const runtimeOnly = values["runtime-only"] === true;
-const execute = promisify(execFile),
-  installer = resolve(
-    "release",
-    `AgentDeck Setup ${JSON.parse(readFileSync("apps/desktop/package.json", "utf8")).version}.exe`,
-  );
-assert.ok(existsSync(installer), "Run pnpm package:win first.");
+const portable = values.portable === true;
+assert.ok(!(runtimeOnly && portable), "Choose either --portable or --runtime-only.");
+const execute = promisify(execFile);
+const { version } = JSON.parse(readFileSync("apps/desktop/package.json", "utf8"));
+const artifact = portable
+  ? resolve("release", "portable", `AgentDeck-Portable-${version}-win-x64.zip`)
+  : resolve("release", `AgentDeck Setup ${version}.exe`);
+assert.ok(
+  existsSync(artifact),
+  portable ? "Run pnpm package:portable first." : "Run pnpm package:win first.",
+);
 const work = resolve("_work");
 mkdirSync(work, { recursive: true });
 const evidence = join(work, "verification");
 mkdirSync(evidence, { recursive: true });
 const directory = mkdtempSync(join(work, "package-acceptance-")),
   installation = join(directory, "app"),
-  data = join(directory, "data");
+  data = join(portable ? installation : directory, "data");
 const exe = join(installation, "AgentDeck.exe"),
   probePath = join(installation, "resources/app/package-acceptance-probe.mjs");
 const report = {
   timestamp: new Date().toISOString(),
-  installer,
-  mode: runtimeOnly ? "extracted-runtime" : "nsis",
+  artifact,
+  mode: portable ? "portable-zip" : runtimeOnly ? "extracted-runtime" : "nsis",
   checks: [],
   passed: false,
 };
@@ -52,6 +61,7 @@ let application,
   runtime,
   client,
   control,
+  firstPanelSize,
   installed = false,
   uninstalled = false;
 function checked(name, details = {}) {
@@ -132,7 +142,7 @@ async function admin(action, input) {
 }
 async function stop() {
   if (!application || application.exitCode !== null || application.signalCode !== null) return;
-  const windows = new control.Win32Windows();
+  const windows = new control.DesktopWindows();
   const own = await poll(() =>
     windows
       .list()
@@ -141,7 +151,7 @@ async function stop() {
       ),
   );
   checked("installed_main_window_loaded");
-  const closing = await execute(exe, [probePath, "--close", own.id], {
+  const closing = await execute(exe, [probePath, "--close", BigInt(own.handle).toString(16)], {
     cwd: installation,
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     windowsHide: true,
@@ -272,13 +282,12 @@ async function verifyPackagedIcon() {
   });
 }
 const monitorState = `(() => {
-  const capsule = document.querySelector('.center-capsule'), stage = document.querySelector('.desktop-viewport'), panel = document.querySelector('.collaboration-center');
-  if (!capsule || !stage) return null;
-  const s = stage.getBoundingClientRect(), p = panel?.getBoundingClientRect();
+  const capsule = document.querySelector('.center-capsule'), roster = document.querySelector('.team'), panel = document.querySelector('.collaboration-center');
+  if (!capsule || !roster) return null;
+  const p = panel?.getBoundingClientRect();
   return { active: capsule.dataset.active, expanded: capsule.getAttribute('aria-expanded'), centerCount: document.querySelectorAll('.collaboration-center').length,
-    stage: { x: s.x, y: s.y, width: s.width, height: s.height }, full: Math.abs(s.right - innerWidth) < 1 && Math.abs(s.bottom - innerHeight) < 1,
-    textareas: stage.querySelectorAll('textarea, [contenteditable="true"]').length,
-    ...(p ? { width: p.width, top: p.top, right: innerWidth - p.right, drag: getComputedStyle(panel).getPropertyValue('-webkit-app-region'),
+    width: innerWidth, height: innerHeight, hasWindowBinding: 'nativeWindows' in window.agentdeck,
+    ...(p ? { panelWidth: p.width, top: p.top, drag: getComputedStyle(panel).getPropertyValue('-webkit-app-region'),
       tabs: panel.querySelectorAll('[role="tab"]').length } : {}) };
 })()`;
 async function verifyInstalledMonitor(active = false) {
@@ -296,10 +305,14 @@ async function verifyInstalledMonitor(active = false) {
   });
   assert.equal(state.expanded, "false");
   assert.equal(state.centerCount, 0);
-  assert.equal(state.stage.x, 64);
-  assert.equal(state.stage.y, 42);
-  assert.equal(state.full, true);
-  assert.equal(state.textareas, 0);
+  assert.ok(state.width >= 350 && state.width <= 460 && state.height < 650, JSON.stringify(state));
+  const size = [state.width, state.height];
+  firstPanelSize ??= size;
+  assert.ok(
+    size.every((length, index) => Math.abs(length - firstPanelSize[index]) <= 1),
+    `Floating window size changed after restart: ${firstPanelSize} -> ${size}`,
+  );
+  assert.equal(state.hasWindowBinding, false);
   await renderer(`document.querySelector('.center-capsule').click()`);
   const panel = await poll(async () => {
     const state = await renderer(monitorState);
@@ -307,19 +320,35 @@ async function verifyInstalledMonitor(active = false) {
   });
   assert.equal(panel.centerCount, 1);
   assert.equal(panel.tabs, 4);
-  assert.deepEqual(panel.stage, state.stage);
   assert.equal(panel.drag, "no-drag");
-  assert.ok(Math.abs(panel.right - 12) < 1);
-  assert.equal(panel.top, 48);
-  assert.ok(Math.abs(panel.width - 396) < 1);
-  await renderer(`document.querySelector('.center-capsule').click()`);
+  assert.ok(Math.abs(panel.width - panel.panelWidth) < 4);
+  assert.ok(panel.top >= 44 && panel.top <= 51);
+  await renderer(`document.querySelector('.center-heading button').click()`);
   await poll(async () => (await renderer(monitorState))?.expanded === "false");
   checked(
-    active
-      ? "installed_active_center_stays_in_single_window"
-      : "installed_full_width_stage_and_single_center",
+    active ? "installed_active_center_stays_in_single_window" : "packaged_floating_panel_and_activity",
     panel,
   );
+}
+async function verifyPackagedCapsule() {
+  const full = await renderer(monitorState);
+  await renderer(`document.querySelector('[aria-label="收起浮窗"]').click()`);
+  const compact = await poll(async () =>
+    renderer(`(() => {
+      const strip = document.querySelector('.compact-shell');
+      if (!strip || innerHeight > 60) return null;
+      return { width: innerWidth, height: innerHeight, status: strip.querySelector('[role="status"]').textContent.trim() };
+    })()`),
+  );
+  assert.ok(compact.width >= 251 && compact.width <= 257 && compact.height >= 51 && compact.height <= 57);
+  assert.equal(compact.status, "待命");
+  await renderer(`document.querySelector('[aria-label="展开浮窗"]').click()`);
+  const restored = await poll(async () => {
+    const state = await renderer(monitorState);
+    return state?.height >= 380 ? state : false;
+  });
+  assert.ok(Math.abs(full.width - restored.width) <= 2 && Math.abs(full.height - restored.height) <= 2);
+  checked("packaged_capsule_resizes_native_window_and_restores_panel", compact);
 }
 async function uninstall() {
   const file = readdirSync(installation).filter((name) => /^Uninstall.*\.exe$/i.test(name));
@@ -344,12 +373,22 @@ async function uninstall() {
 }
 try {
   const hash = createHash("sha256");
-  for await (const bytes of createReadStream(installer)) hash.update(bytes);
+  for await (const bytes of createReadStream(artifact)) hash.update(bytes);
   report.sha256 = hash.digest("hex");
-  if (runtimeOnly) {
+  const registrationBefore = portable ? await existingInstallation() : undefined;
+  const shortcutsBefore = portable ? await shortcuts() : undefined;
+  if (portable) {
+    mkdirSync(installation);
+    const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+    await execute(tar, ["-xf", artifact, "-C", installation], { windowsHide: true, timeout: 120000 });
+    assert.ok(existsSync(exe), "The ZIP root must contain AgentDeck.exe.");
+    assert.ok(existsSync(join(installation, "portable.flag")), "Portable data marker is missing.");
+    assert.equal(existsSync(data), false, "The distributed ZIP must start without user data.");
+    checked("portable_zip_extracts_without_an_installer_or_user_data");
+  } else if (runtimeOnly) {
     const sevenZip = values["seven-zip"] ?? "7z.exe";
     const payload = join("$PLUGINSDIR", "app-64.7z");
-    await execute(sevenZip, ["x", installer, payload, "-o" + directory, "-y"], {
+    await execute(sevenZip, ["x", artifact, payload, "-o" + directory, "-y"], {
       windowsHide: true,
       timeout: 120000,
     });
@@ -370,7 +409,7 @@ try {
       Object.values(initialLinks).every((link) => !link.exists),
       "Keep pre-existing AgentDeck shortcuts intact; use a clean profile.",
     );
-    await execute(installer, ["/S", "/D=" + installation], {
+    await execute(artifact, ["/S", "/D=" + installation], {
       windowsHide: true,
       windowsVerbatimArguments: true,
       timeout: 120000,
@@ -404,15 +443,20 @@ try {
   checked("packaged_sdks_native_binding_and_node_mode");
   const env = { ...process.env, AGENTDECK_DATA_DIR: data, AGENTDECK_MOCK: "1" };
   delete env.ELECTRON_RUN_AS_NODE;
+  if (portable) delete env.AGENTDECK_DATA_DIR;
   await launchInstalled(env);
+  if (portable) {
+    assert.ok(existsSync(join(data, "runtime.json")));
+    checked("portable_uses_data_next_to_executable");
+  }
+  await verifyPackagedCapsule();
   report.appPid = application.pid;
   report.hubPid = runtime.pid;
   checked("installed_desktop_and_hub_started");
   control = await nativeControl();
   await verifyPackagedIcon();
-  const master = await admin("open", { agentType: "mock", cwd: directory }),
-    worker = await admin("open", { agentType: "mock", cwd: directory });
-  await admin("role", { instanceId: master.instanceId, role: "master" });
+  const master = await admin("open", { agentType: "mock", cwd: directory, role: "master" }),
+    worker = await admin("open", { agentType: "mock", cwd: directory, role: "worker" });
   const credentials = await admin("credentials", { instanceId: master.instanceId });
   const binding = join(data, "acceptance-binding.json");
   control.writePrivateFile(
@@ -568,7 +612,7 @@ try {
   });
   assert.equal(interruptedTask.status, "running");
   await verifyInstalledMonitor(true);
-  const nativeWindows = new control.Win32Windows(),
+  const nativeWindows = new control.DesktopWindows(),
     crashWindow = await poll(() =>
       nativeWindows
         .list()
@@ -618,6 +662,11 @@ try {
     await uninstall();
     checked("nsis_uninstall_removed_registration");
   }
+  if (portable) {
+    assert.equal(await existingInstallation(), registrationBefore);
+    assert.deepEqual(await shortcuts(), shortcutsBefore);
+    checked("portable_preserves_registration_and_shortcuts");
+  }
   report.passed = true;
 } catch (error) {
   report.error = error.message;
@@ -644,7 +693,11 @@ try {
   }
   control?.close();
   report.uninstalled = installed ? uninstalled : null;
-  const reportFile = runtimeOnly ? "packaged-windows-runtime.json" : "packaged-windows.json";
+  const reportFile = portable
+    ? "packaged-windows-portable.json"
+    : runtimeOnly
+      ? "packaged-windows-runtime.json"
+      : "packaged-windows.json";
   writeFileSync(join(evidence, reportFile), JSON.stringify(report, null, 2));
   if (!installed || uninstalled) {
     const target = realpathSync(directory);

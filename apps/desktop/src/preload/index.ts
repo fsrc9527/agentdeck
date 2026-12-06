@@ -2,10 +2,10 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { AgentDeckBridge } from "./types.js";
 
 const bridge: AgentDeckBridge = {
-  nativeWindows: (input) => ipcRenderer.invoke("native-windows", input),
   state: () => ipcRenderer.invoke("hub:state"),
   action: (action, input) => ipcRenderer.invoke("hub:action", action, input),
-  installations: () => ipcRenderer.invoke("hub:installations"),
+  installations: (refresh) => ipcRenderer.invoke("desktop:installations", refresh),
+  openDesktop: (instanceId) => ipcRenderer.invoke("desktop:open", instanceId),
   bus: () => ipcRenderer.invoke("hub:bus"),
   chooseDirectory: () => ipcRenderer.invoke("window:choose-directory"),
   onEvent: (callback) => {

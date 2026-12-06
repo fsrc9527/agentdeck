@@ -10,16 +10,15 @@ test("installs, connects and uninstalls native MCP through the desktop using an 
   const { page, admin, directory } = desktop;
   let client: any;
   try {
-    await page.evaluate(() => window.agentdeck.settings({ autoLaunchDesktop: false }));
     const actor = await admin("/admin/open", {
       agentType: "codex",
       cwd: directory,
       displayName: "Codex setup acceptance",
     });
-    await page.getByLabel("协作角色").selectOption("master");
-    const title = page.locator(".titlebar");
-    await title.getByRole("button", { name: "启用总线", exact: true }).click();
-    await expect(title.getByRole("button", { name: "重连", exact: true })).toBeEnabled();
+    await page.getByLabel("Codex setup acceptance 角色").selectOption("master");
+    const master = page.locator('.member-row[data-role="master"]');
+    await master.getByRole("button", { name: "连接总线", exact: true }).click();
+    await expect(master.getByRole("button", { name: "重连总线", exact: true })).toBeEnabled();
     await page.getByRole("button", { name: "设置", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "设置", exact: true });
     const row = dialog.locator(".bus-row").filter({ has: page.getByText("Codex", { exact: true }) });
@@ -46,13 +45,13 @@ test("installs, connects and uninstalls native MCP through the desktop using an 
     const result = await client.callTool({ name: "hub_list_agents", arguments: {} });
     expect(result.structuredContent.caller.instanceId).toBe(actor.instanceId);
     await page.screenshot({ path: testInfo.outputPath("native-setup-connected.png") });
-    await dialog.getByRole("button", { name: "关闭对话框" }).click();
-    await expect(title.locator('.bus-dot[data-tone="ready"]')).toBeVisible();
-    await page.getByLabel("协作角色").selectOption("off");
+    await dialog.getByRole("button", { name: "关闭弹窗" }).click();
+    await expect(master.getByText("总线已连接")).toBeVisible();
+    await admin("/admin/role", { instanceId: actor.instanceId, role: "off" });
     await expect.poll(async () => JSON.parse(readFileSync(binding, "utf8")).state).toBe("off");
     await expect(client.listTools()).rejects.toThrow(/Enable Read-Only or Master/);
-    await page.getByRole("button", { name: "当前 Desktop 菜单" }).click();
-    await page.getByRole("button", { name: "关闭实例并恢复窗口" }).click();
+    await page.getByRole("button", { name: "Codex setup acceptance 详情" }).click();
+    await page.getByRole("button", { name: "移出协作池" }).click();
     await page.getByRole("button", { name: "设置", exact: true }).click();
     await expect(row).toContainText("实例已关闭");
     await row.getByRole("button", { name: "卸载并恢复", exact: true }).click();
@@ -66,11 +65,10 @@ test("installs, connects and uninstalls native MCP through the desktop using an 
   }
 });
 
-test("locates a conflicting registration and switches to Desktop slots 7 and 8", async () => {
+test("the selected Master can open the exact settings row for a conflicting registration", async () => {
   const desktop = await launchDesktop(100, { native: true, isolateNativeConfig: true });
   const { page, admin, directory } = desktop;
   try {
-    await page.evaluate(() => window.agentdeck.settings({ autoLaunchDesktop: false }));
     const home = join(directory, "native-home", ".zcode", "cli");
     mkdirSync(home, { recursive: true });
     writeFileSync(
@@ -87,15 +85,13 @@ test("locates a conflicting registration and switches to Desktop slots 7 and 8",
       "workbuddy",
       "zcode",
     ];
-    for (const agentType of agents) await admin("/admin/open", { agentType, cwd: directory });
-    const rail = page.getByRole("navigation", { name: "已打开的 Desktop" });
-    await expect(rail.getByRole("button")).toHaveCount(10);
-    await page.keyboard.press("Control+7");
-    await expect(rail.getByRole("button", { name: "workbuddy" })).toHaveAttribute("aria-current", "page");
-    await page.keyboard.press("Control+8");
-    await expect(rail.getByRole("button", { name: "zcode" })).toHaveAttribute("aria-current", "page");
-    await page.getByLabel("协作角色").selectOption("master");
-    await page.getByRole("button", { name: "查看总线设置", exact: true }).click();
+    for (const agentType of agents) await admin("/admin/open", { agentType, cwd: directory, role: "worker" });
+    const members = page.getByRole("region", { name: "协作成员" });
+    await expect(members.locator(".member-row")).toHaveCount(8);
+    await page.getByLabel("workbuddy 角色").selectOption("master");
+    await page.getByLabel("zcode 角色").selectOption("master");
+    await expect(page.getByLabel("workbuddy 角色")).toHaveValue("worker");
+    await members.getByRole("button", { name: "处理连接", exact: true }).click();
     await expect(page.getByRole("region", { name: "ZCode 总线", exact: true })).toBeFocused();
   } finally {
     await desktop.close();

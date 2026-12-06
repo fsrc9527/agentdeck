@@ -1,26 +1,33 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { FolderOpen, Loader2, RefreshCw, Workflow, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  FolderOpen,
+  History,
+  Loader2,
+  RefreshCw,
+  Send,
+  Unplug,
+  Workflow,
+  X,
+} from "lucide-react";
 import { nativeSetupTargets, type NativeSetupTarget } from "@agentdeck/protocol";
-import type { DesktopInstallation } from "../preload/types.js";
-import type { NativeWindow } from "@agentdeck/win-dock/types";
 import { DesktopIcon } from "./DesktopIcon.js";
 import { IconButton } from "./Shell.js";
-import { agentNames, busStatus, chooseDirectory, message, useDeck } from "./store.js";
+import { activeStatuses, agentNames, busStatus, message, useDeck } from "./store.js";
 
-const close = () => useDeck.setState({ dialog: null, pickerAgent: null, busFocusTarget: null });
+export const closeDialog = () =>
+  useDeck.setState({ dialog: null, memberId: null, busFocusTarget: null, dispatchTarget: null });
 
 function Dialog({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div
       className="modal-backdrop"
-      onPointerDown={(event) => {
-        if (event.currentTarget === event.target) close();
-      }}
+      onPointerDown={(event) => event.target === event.currentTarget && closeDialog()}
     >
       <section className="modal" role="dialog" aria-modal="true" aria-label={title}>
         <header className="modal-heading">
           <h2>{title}</h2>
-          <IconButton title="关闭对话框" onClick={close}>
+          <IconButton title="关闭弹窗" onClick={closeDialog}>
             <X size={17} />
           </IconButton>
         </header>
@@ -29,42 +36,46 @@ function Dialog({ title, children }: { title: string; children: ReactNode }) {
     </div>
   );
 }
+
+async function chooseFolder() {
+  try {
+    return await window.agentdeck.chooseDirectory();
+  } catch (error) {
+    useDeck.getState().setError(message(error));
+    return null;
+  }
+}
+
 function OpenDesktop() {
-  const { data, action, setSelected } = useDeck();
-  const [apps, setApps] = useState<DesktopInstallation[]>([]);
-  const [detecting, setDetecting] = useState(true),
-    [busy, setBusy] = useState(false),
-    [cwd, setCwd] = useState("");
-  useEffect(() => {
-    let alive = true;
-    void window.agentdeck
-      .installations()
-      .then((value) => {
-        if (alive) setApps(value);
-      })
-      .catch((error) => {
-        if (alive) useDeck.getState().setError(message(error));
-      })
-      .finally(() => {
-        if (alive) setDetecting(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const { data, action, installations, detecting, detectInstallations } = useDeck();
+  const [busy, setBusy] = useState(false);
+  const [cwd, setCwd] = useState("");
+  const [role, setRole] = useState<"master" | "worker">(
+    data.agents.some((agent) => agent.hubRole === "master") ? "worker" : "master",
+  );
   return (
-    <Dialog title="打开 Desktop">
+    <Dialog title="添加 Desktop">
+      <div className="add-options">
+        <label className="form-field">
+          <span>角色</span>
+          <select value={role} onChange={(event) => setRole(event.target.value as typeof role)}>
+            <option value="master">Master · 指挥员</option>
+            <option value="worker">Worker · 工作员</option>
+          </select>
+        </label>
+        <IconButton title="刷新应用列表" disabled={detecting} onClick={() => void detectInstallations(true)}>
+          <RefreshCw size={15} className={detecting ? "spin" : ""} />
+        </IconButton>
+      </div>
       <div className="directory-choice">
         <button
           className="text-button"
-          title={cwd || "默认沿用最近目录或用户主目录"}
-          onClick={() => {
-            void chooseDirectory()
-              .then((path) => {
-                if (path) setCwd(path);
-              })
-              .catch((error) => useDeck.getState().setError(message(error)));
-          }}
+          title={cwd || "选择委派的项目目录"}
+          onClick={() =>
+            void chooseFolder().then((path) => {
+              if (path) setCwd(path);
+            })
+          }
         >
           <FolderOpen size={15} />
           {cwd || "委派目录（可选）"}
@@ -75,123 +86,229 @@ function OpenDesktop() {
           </IconButton>
         )}
       </div>
-      {detecting ? (
+      {detecting && !installations.length ? (
         <p className="loading">
-          <Loader2 size={15} className="spin" />
-          正在检测 Desktop…
+          <Loader2 size={15} className="spin" /> 正在检测 Desktop…
         </p>
       ) : (
         <div className="desktop-options">
-          {apps.map((app) => (
-            <button
-              key={app.agentType}
-              className="desktop-option"
-              data-agent={app.agentType}
-              disabled={busy || !app.installed}
-              onClick={() => {
-                const active = data.agents.find((agent) => agent.agentType === app.agentType);
-                if (active) {
-                  close();
-                  setSelected(active.instanceId);
-                  return;
-                }
-                const previous = data.recentInstances.find((agent) => agent.agentType === app.agentType);
-                setBusy(true);
-                void action("open", {
-                  agentType: app.agentType,
-                  displayName: app.name,
-                  instanceId: previous?.instanceId,
-                  cwd: cwd || undefined,
-                })
-                  .then((agent) => {
-                    close();
-                    setSelected(agent.instanceId);
+          {installations.map((app) => {
+            const active = data.agents.some((agent) => agent.agentType === app.agentType);
+            return (
+              <button
+                key={app.agentType}
+                className="desktop-option"
+                data-agent={app.agentType}
+                disabled={busy || active || !app.installed}
+                onClick={() => {
+                  const previous = data.recentInstances.find((agent) => agent.agentType === app.agentType);
+                  setBusy(true);
+                  void action("open", {
+                    agentType: app.agentType,
+                    displayName: app.name,
+                    instanceId: previous?.instanceId,
+                    cwd: cwd || undefined,
+                    role,
                   })
-                  .catch(() => {})
-                  .finally(() => setBusy(false));
-              }}
-            >
-              <DesktopIcon agentType={app.agentType} size={34} icon={app.icon} />
-              <span>
-                <strong>{app.name}</strong>
-                <small>{app.installed ? "打开" : "未检测到安装"}</small>
-              </span>
-            </button>
-          ))}
+                    .then(closeDialog)
+                    .catch(() => {})
+                    .finally(() => setBusy(false));
+                }}
+              >
+                <DesktopIcon agentType={app.agentType} size={28} />
+                <span>
+                  <strong>{app.name}</strong>
+                  <small>{active ? "已加入" : app.installed ? "可添加" : "未检测到安装"}</small>
+                </span>
+              </button>
+            );
+          })}
+          {!installations.length && <p className="empty-state">应用列表暂不可用。可点刷新重新检测。</p>}
         </div>
       )}
     </Dialog>
   );
 }
-function WindowPicker({ instanceId }: { instanceId: string }) {
-  const { windows, windowAction, data } = useDeck();
-  const [available, setAvailable] = useState<NativeWindow[]>([]),
-    [all, setAll] = useState(false),
-    [busy, setBusy] = useState(false);
-  const [revision, setRevision] = useState(0);
-  const agent = data.agents.find((agent) => agent.instanceId === instanceId);
-  useEffect(() => {
-    let active = true;
-    setBusy(true);
-    void window.agentdeck
-      .nativeWindows({ action: "list", instanceId, all })
-      .then((result) => {
-        if (active) setAvailable(result.windows ?? []);
-      })
-      .catch((error) => {
-        if (active) useDeck.getState().setError(message(error));
-      })
-      .finally(() => {
-        if (active) setBusy(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [instanceId, all, revision]);
+
+function MemberDetails({ instanceId }: { instanceId: string }) {
+  const { data, action, openDesktop, showHistory } = useDeck();
+  const agent = data.agents.find((entry) => entry.instanceId === instanceId);
+  const [busy, setBusy] = useState(false);
+  if (!agent) return null;
+  const hasTask = data.tasks.some(
+    (task) =>
+      (task.target_instance_id === instanceId || task.caller_instance_id === instanceId) &&
+      activeStatuses.has(task.status),
+  );
   return (
-    <Dialog title="选择官方窗口">
-      <div className="picker-controls">
-        <label>
-          <input type="checkbox" checked={all} onChange={(event) => setAll(event.target.checked)} />
-          显示其他应用窗口
-        </label>
-        <IconButton title="刷新窗口列表" onClick={() => setRevision(revision + 1)}>
-          <RefreshCw size={16} />
-        </IconButton>
-      </div>
-      <div className="window-options">
-        {available.map((candidate) => (
+    <Dialog title={agent.displayName}>
+      <div className="member-details">
+        <h3>委派目录</h3>
+        <button
+          className="secondary directory-button"
+          disabled={busy}
+          title={agent.workspaceCwd ?? undefined}
+          onClick={() => {
+            setBusy(true);
+            void chooseFolder()
+              .then((path) => path && action("workspace", { instanceId, cwd: path }))
+              .catch(() => {})
+              .finally(() => setBusy(false));
+          }}
+        >
+          <FolderOpen size={15} />
+          <span>{agent.workspaceCwd ?? "选择项目目录"}</span>
+        </button>
+        <div className="member-detail-actions">
+          {agent.agentType !== "mock" && (
+            <button
+              className="secondary small"
+              onClick={() => {
+                closeDialog();
+                void openDesktop(instanceId);
+              }}
+            >
+              <ArrowUpRight size={14} /> 打开应用
+            </button>
+          )}
           <button
-            key={candidate.id}
-            className="window-option"
-            disabled={busy}
+            className="secondary small"
             onClick={() => {
-              const { id, processId, startedAt, executable } = candidate;
-              const mode = windows.bindings.find((binding) => binding.instanceId === instanceId)?.preference;
-              void windowAction({
-                action: "attach",
-                instanceId,
-                window: { id, processId, startedAt, executable },
-                mode,
-                allowOther: all,
-              }).then(() => {
-                if (!useDeck.getState().error) close();
-              });
+              closeDialog();
+              showHistory(instanceId);
             }}
           >
-            <strong>{candidate.title}</strong>
-            <small>{candidate.executable.split(/[\\/]/).at(-1)}</small>
+            <History size={14} /> 会话记录
           </button>
-        ))}
+        </div>
       </div>
-      {!available.length && (
-        <p className="empty-state">
-          {busy ? "正在查找窗口…" : "未找到 " + (agent?.displayName ?? "Desktop") + " 的可用窗口"}
-        </p>
-      )}
+      <footer className="modal-actions">
+        <button
+          className="text-button stop"
+          disabled={busy || hasTask}
+          onClick={() => {
+            setBusy(true);
+            void action("close", { instanceId })
+              .then(closeDialog)
+              .catch(() => {})
+              .finally(() => setBusy(false));
+          }}
+        >
+          <Unplug size={14} /> 移出协作池
+        </button>
+        {hasTask && <small>完成或停止相关任务后可以移出</small>}
+      </footer>
     </Dialog>
   );
 }
+
+function DispatchDialog() {
+  const { data, action, dispatchTarget } = useDeck();
+  const workers = data.agents.filter((agent) => agent.hubRole === "worker");
+  const [workerId, setWorkerId] = useState(dispatchTarget?.instanceId ?? workers[0]?.instanceId ?? "");
+  const [sessionId, setSessionId] = useState(dispatchTarget?.sessionId ?? "");
+  const [prompt, setPrompt] = useState("");
+  const [edit, setEdit] = useState(
+    data.sessions.find((entry) => entry.sessionId === sessionId)?.editEnabled ?? false,
+  );
+  const [sending, setSending] = useState(false);
+  const worker = workers.find((agent) => agent.instanceId === workerId);
+  const sessions = data.sessions.filter(
+    (entry) => entry.instanceId === workerId && entry.status !== "unavailable",
+  );
+  const session = sessions.find((entry) => entry.sessionId === sessionId);
+  const canSend = Boolean(
+    worker && prompt.trim() && (!sessionId || (session && !["running", "syncing"].includes(session.status))),
+  );
+  return (
+    <Dialog title="派任务">
+      <form
+        className="dispatch-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!canSend || sending) return;
+          setSending(true);
+          void action("send", {
+            instance_id: workerId,
+            prompt: prompt.trim(),
+            target: sessionId
+              ? { strategy: "resume_session", session_id: sessionId }
+              : { strategy: "spawn_tab" },
+            edit,
+          })
+            .then(() => {
+              closeDialog();
+              useDeck.setState({ centerOpen: true, centerTab: "activity" });
+            })
+            .catch(() => {})
+            .finally(() => setSending(false));
+        }}
+      >
+        <label className="form-field">
+          <span>工作员</span>
+          <select
+            value={worker?.instanceId ?? ""}
+            onChange={(event) => {
+              setWorkerId(event.target.value);
+              setSessionId("");
+              setEdit(false);
+            }}
+          >
+            {!worker && <option value="">选择 Worker</option>}
+            {workers.map((agent) => (
+              <option key={agent.instanceId} value={agent.instanceId}>
+                {agent.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="form-field">
+          <span>会话</span>
+          <select
+            value={sessionId}
+            onChange={(event) => {
+              const id = event.target.value;
+              setSessionId(id);
+              setEdit(sessions.find((entry) => entry.sessionId === id)?.editEnabled ?? false);
+            }}
+          >
+            <option value="">新会话</option>
+            {sessions.map((entry) => (
+              <option
+                key={entry.sessionId}
+                value={entry.sessionId}
+                disabled={["running", "syncing"].includes(entry.status)}
+              >
+                {entry.title}
+                {entry.status === "running" ? " · 执行中" : entry.status === "syncing" ? " · 正在同步" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="form-field">
+          <span>任务内容</span>
+          <textarea
+            rows={4}
+            maxLength={100000}
+            value={prompt}
+            onChange={(event) => setPrompt(event.target.value)}
+            placeholder="告诉 Worker 要做什么"
+          />
+        </label>
+        <div className="dispatch-actions">
+          <label>
+            <input type="checkbox" checked={edit} onChange={(event) => setEdit(event.target.checked)} />{" "}
+            申请写入
+          </label>
+          <button type="submit" className="primary" disabled={!canSend || sending}>
+            {sending ? <Loader2 size={15} className="spin" /> : <Send size={15} />} 发送
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 function Settings() {
   const { settings, data, bus, action, busFocusTarget } = useDeck();
   const focusedRow = useRef<HTMLElement>(null);
@@ -215,14 +332,6 @@ function Settings() {
           <option value="light">浅色</option>
           <option value="dark">深色</option>
         </select>
-      </label>
-      <label className="settings-row">
-        自动启动 Desktop
-        <input
-          type="checkbox"
-          checked={settings.autoLaunchDesktop}
-          onChange={(event) => change({ autoLaunchDesktop: event.target.checked })}
-        />
       </label>
       <h3 className="settings-title">
         <Workflow size={16} />
@@ -308,9 +417,10 @@ function Settings() {
 }
 
 export function Dialogs() {
-  const { dialog, pickerAgent } = useDeck();
+  const { dialog, memberId } = useDeck();
   if (dialog === "open") return <OpenDesktop />;
   if (dialog === "settings") return <Settings />;
-  if (dialog === "picker" && pickerAgent) return <WindowPicker key={pickerAgent} instanceId={pickerAgent} />;
+  if (dialog === "member" && memberId) return <MemberDetails key={memberId} instanceId={memberId} />;
+  if (dialog === "dispatch") return <DispatchDialog />;
   return null;
 }

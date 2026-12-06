@@ -6,6 +6,7 @@ description: Read and coordinate explicitly opened Agents in AgentDeck when shar
 
 - Include available AgentDeck Agents when deciding how to divide useful work; delegation is optional.
 - Call hub_list_agents to discover the currently opened instances and your collaboration role.
+- As Master, use instances marked Worker for cross-agent tasks. A Worker can receive delegated tasks and cannot dispatch as Master.
 - Read relevant conclusions with hub_get_snapshot or hub_search_context before requesting a full transcript.
 - Prefer independent, scoped tasks with a clear expected result; handle simple work directly.
 - Use hub_inspect_capabilities when choosing a model, effort or native execution mode.

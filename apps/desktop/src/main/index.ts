@@ -7,40 +7,59 @@ import {
   nativeTheme,
   screen,
   utilityProcess,
+  type Rectangle,
   type UtilityProcess,
 } from "electron";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { normalizeSettings } from "./settings.js";
-import { NativeWindowService } from "./native-windows.js";
-import { nativeDockModes } from "@agentdeck/win-dock/types";
-import { createProcessJob } from "@agentdeck/win-dock/job";
+import {
+  normalizeSettings,
+  panelBounds,
+  panelMinimum,
+  readPanelBounds,
+  roundedPanelShape,
+} from "./settings.js";
+import { DesktopApps } from "./desktop-apps.js";
+import { createProcessJob } from "@agentdeck/windows/job";
 import { nativeSetupTargets } from "@agentdeck/protocol";
 import { z } from "zod";
+import type { DesktopState, PanelMode } from "../preload/types.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const applicationRoot = resolve(here, "..");
 if (process.platform === "win32") app.setAppUserModelId("io.agentdeck.desktop");
+const executableDirectory = dirname(process.execPath);
+const portable = app.isPackaged && existsSync(join(executableDirectory, "portable.flag"));
 const dataDirectory =
-  process.env.AGENTDECK_DATA_DIR ?? join(process.env.LOCALAPPDATA ?? app.getPath("userData"), "AgentDeck");
+  process.env.AGENTDECK_DATA_DIR ??
+  (portable
+    ? join(executableDirectory, "data")
+    : join(process.env.LOCALAPPDATA ?? app.getPath("userData"), "AgentDeck"));
 mkdirSync(dataDirectory, { recursive: true });
 const browserProfile = join(dataDirectory, "profile");
 mkdirSync(browserProfile, { recursive: true });
 app.setPath("userData", browserProfile);
 const settingsPath = join(dataDirectory, "desktop.json");
-let settings = normalizeSettings(null);
+let stored: unknown;
 try {
-  settings = normalizeSettings(JSON.parse(readFileSync(settingsPath, "utf8")));
+  stored = JSON.parse(readFileSync(settingsPath, "utf8"));
 } catch {}
+const settings = normalizeSettings(stored);
+const storedPositions = stored as { bounds?: unknown; collapsedBounds?: unknown } | undefined;
+const positions: Partial<Record<PanelMode, Rectangle>> = {
+  expanded: readPanelBounds(storedPositions?.bounds),
+  collapsed: readPanelBounds(storedPositions?.collapsedBounds),
+};
+let shapeKey: string | undefined;
 nativeTheme.themeSource = settings.theme;
 let window: BrowserWindow | null = null;
 let child: UtilityProcess | null = null;
 let socket: WebSocket | null = null;
 let runtime: { url: string; adminToken: string; pid: number } | null = null;
 let quitting = false;
-let nativeWindows: NativeWindowService | null = null;
+let desktops: DesktopApps;
 
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.exit(0);
@@ -48,7 +67,41 @@ app.on("second-instance", () => showWindow());
 Menu.setApplicationMenu(null);
 
 function saveSettings() {
-  writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+  writeFileSync(
+    settingsPath,
+    JSON.stringify(
+      { ...settings, bounds: positions.expanded, collapsedBounds: positions.collapsed },
+      null,
+      2,
+    ),
+  );
+}
+function rememberBounds() {
+  if (window && !window.isMinimized()) positions[settings.panelMode] = window.getContentBounds();
+}
+function shapePanel() {
+  if (!window || process.platform !== "win32" || window.isMinimized()) return;
+  const { width, height } = window.getContentBounds();
+  const display = screen.getDisplayMatching(window.getBounds());
+  const key = `${settings.panelMode}:${width}x${height}@${display.scaleFactor}`;
+  if (shapeKey === key) return;
+  shapeKey = key;
+  window.setShape(roundedPanelShape(width, height, settings.panelMode));
+}
+function setPanelMode(mode: PanelMode) {
+  if (!window || settings.panelMode === mode) return;
+  const previous = window.getContentBounds();
+  positions[settings.panelMode] = previous;
+  const { workArea } = screen.getDisplayMatching(previous);
+  const bounds = panelBounds(workArea, positions[mode], mode, previous);
+  const minimum = panelMinimum(mode, workArea);
+  settings.panelMode = mode;
+  window.setResizable(true);
+  window.setMinimumSize(minimum.width, minimum.height);
+  window.setContentBounds(bounds);
+  window.setResizable(mode === "expanded");
+  rememberBounds();
+  shapePanel();
 }
 function showWindow() {
   if (window?.isMinimized()) window.restore();
@@ -57,7 +110,7 @@ function showWindow() {
 }
 function windowOptions() {
   return {
-    backgroundColor: "#111318",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#181e25" : "#f8f9f8",
     webPreferences: {
       preload: join(applicationRoot, "preload", "index.cjs"),
       contextIsolation: true,
@@ -86,27 +139,40 @@ function secureContents(target: BrowserWindow) {
 }
 
 async function createWindow() {
-  const workArea = screen.getPrimaryDisplay().workArea;
+  const mode = settings.panelMode;
+  const saved = positions[mode];
+  const anchor = saved ? undefined : positions.expanded;
+  const last = saved ?? anchor;
+  const { workArea } = last ? screen.getDisplayMatching(last) : screen.getPrimaryDisplay();
+  const bounds = panelBounds(workArea, saved, mode, anchor);
+  const minimum = panelMinimum(mode, workArea);
   window = new BrowserWindow({
-    width: Math.min(1400, workArea.width),
-    height: Math.min(900, workArea.height),
-    minWidth: 840,
-    minHeight: 560,
+    ...bounds,
+    minWidth: minimum.width,
+    minHeight: minimum.height,
+    resizable: mode === "expanded",
+    useContentSize: true,
+    alwaysOnTop: settings.alwaysOnTop,
+    maximizable: false,
+    fullscreenable: false,
     frame: false,
     show: false,
     icon: join(applicationRoot, "assets", process.platform === "win32" ? "icon.ico" : "icon.png"),
     ...windowOptions(),
   });
   secureContents(window);
-  nativeWindows = new NativeWindowService(
-    window,
-    dataDirectory,
-    api,
-    () => window?.webContents.send("hub:event", { type: "native-windows", sequence: 0 }),
-    () => settings.autoLaunchDesktop,
-    (instanceId) => window?.webContents.send("hub:event", { type: "navigate", instanceId, sequence: 0 }),
-  );
-  window.once("ready-to-show", () => window?.show());
+  const updatePanel = () => {
+    rememberBounds();
+    shapePanel();
+  };
+  window.on("move", updatePanel);
+  window.on("resize", updatePanel);
+  window.on("restore", updatePanel);
+  window.once("ready-to-show", () => {
+    window?.setContentBounds(bounds);
+    updatePanel();
+    window?.show();
+  });
   window.on("close", (event) => {
     if (!quitting) {
       event.preventDefault();
@@ -114,19 +180,15 @@ async function createWindow() {
     }
   });
   window.on("closed", () => {
-    try {
-      nativeWindows?.dispose();
-    } catch (error) {
-      console.error((error as Error).message);
-    }
-    nativeWindows = null;
     window = null;
   });
-  await window.loadFile(join(applicationRoot, "renderer", "index.html"));
+  await window.loadFile(join(applicationRoot, "renderer", "index.html"), {
+    query: { panel: mode, theme: settings.theme },
+  });
 }
 
 function connectEvents() {
-  if (!runtime) return;
+  if (!runtime || quitting) return;
   socket = new WebSocket(runtime.url.replace("http:", "ws:") + "/events", {
     headers: { Authorization: `Bearer ${runtime.adminToken}` },
   });
@@ -139,7 +201,6 @@ function connectEvents() {
       return;
     }
     window?.webContents.send("hub:event", event);
-    if (event.type === "registry") void nativeWindows?.synchronizeRegistry().catch(() => {});
   });
   socket.on("error", () => {});
   socket.on("close", () => {
@@ -229,9 +290,17 @@ ipcMain.handle("hub:state", (event) => {
   validateSender(event);
   return api("/admin/state");
 });
-ipcMain.handle("hub:installations", (event) => {
+ipcMain.handle("desktop:installations", (event, refresh: unknown) => {
   validateSender(event);
-  return nativeWindows?.installations() ?? [];
+  return desktops.installations(refresh === true);
+});
+ipcMain.handle("desktop:open", async (event, value: unknown) => {
+  validateSender(event);
+  const instanceId = z.string().min(1).max(240).parse(value);
+  const state: DesktopState = await api("/admin/state");
+  const agent = state.agents.find((entry) => entry.instanceId === instanceId);
+  if (!agent) throw new Error("该 Desktop 已移出协作池。");
+  await desktops.open(agent.agentType);
 });
 ipcMain.handle("hub:bus", async (event) => {
   validateSender(event);
@@ -258,6 +327,7 @@ ipcMain.handle("hub:action", async (event, action: string, input: unknown) => {
       "close",
       "role",
       "workspace",
+      "send",
       "approve",
       "cancel",
       "snapshot",
@@ -276,71 +346,7 @@ ipcMain.handle("hub:action", async (event, action: string, input: unknown) => {
     ].includes(action)
   )
     throw new Error("Unsupported desktop action.");
-  if (action === "close" && typeof (input as any)?.instanceId === "string")
-    nativeWindows?.detach((input as any).instanceId);
-  const result = await api("/admin/" + action, input);
-  if (action === "open") void nativeWindows?.synchronizeRegistry().catch(() => {});
-  return result;
-});
-const windowIdentity = z
-  .object({
-    id: z.string().regex(/^[a-f\d]{1,16}$/i),
-    processId: z.number().int().positive(),
-    startedAt: z.string().regex(/^\d+$/),
-    executable: z.string().min(1).max(32768),
-  })
-  .strict();
-const windowMode = z.enum(nativeDockModes),
-  instanceId = z.string().min(1).max(120);
-const nativeWindowRequest = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("state") }).strict(),
-  z.object({ action: z.literal("list"), instanceId, all: z.boolean().optional() }).strict(),
-  z
-    .object({
-      action: z.literal("attach"),
-      instanceId,
-      window: windowIdentity,
-      mode: windowMode.optional(),
-      allowOther: z.boolean().optional(),
-    })
-    .strict(),
-  z.object({ action: z.literal("detach"), instanceId }).strict(),
-  z.object({ action: z.literal("activate"), instanceId }).strict(),
-  z.object({ action: z.literal("select"), instanceId }).strict(),
-  z.object({ action: z.literal("capture"), instanceId, launch: z.boolean().optional() }).strict(),
-  z.object({ action: z.literal("cancel_capture"), instanceId }).strict(),
-  z.object({ action: z.literal("mode"), instanceId, mode: windowMode.optional() }).strict(),
-  z
-    .object({
-      action: z.literal("layout"),
-      instanceId: instanceId.nullable(),
-      rectangle: z
-        .object({
-          x: z.number().finite(),
-          y: z.number().finite(),
-          width: z.number().finite(),
-          height: z.number().finite(),
-          rightInset: z.number().finite().nonnegative(),
-          bottomInset: z.number().finite().nonnegative(),
-        })
-        .strict()
-        .optional(),
-      visible: z.boolean(),
-    })
-    .strict(),
-]);
-ipcMain.handle("native-windows", (event, input) => {
-  validateSender(event);
-  if (event.sender.id !== window?.webContents.id) throw new Error("窗口操作只允许来自主工作区。");
-  return (
-    nativeWindows?.request(nativeWindowRequest.parse(input)) ?? {
-      supported: false,
-      bindings: [],
-      captures: {},
-      icons: {},
-      error: "主窗口未就绪。",
-    }
-  );
+  return api("/admin/" + action, input);
 });
 ipcMain.handle("window:choose-directory", async (event) => {
   validateSender(event);
@@ -353,7 +359,11 @@ ipcMain.handle("settings", (event, values) => {
     settings.theme = values.theme;
     nativeTheme.themeSource = settings.theme;
   }
-  if (typeof values?.autoLaunchDesktop === "boolean") settings.autoLaunchDesktop = values.autoLaunchDesktop;
+  if (typeof values?.alwaysOnTop === "boolean") {
+    settings.alwaysOnTop = values.alwaysOnTop;
+    window?.setAlwaysOnTop(settings.alwaysOnTop);
+  }
+  if (values?.panelMode === "collapsed" || values?.panelMode === "expanded") setPanelMode(values.panelMode);
   if (values) {
     saveSettings();
     window?.webContents.send("hub:event", { type: "settings", data: settings, sequence: 0 });
@@ -366,15 +376,8 @@ ipcMain.handle("window:action", async (event, action) => {
     case "minimize":
       window?.minimize();
       break;
-    case "maximize":
-      if (window?.isMaximized()) window.unmaximize();
-      else window?.maximize();
-      break;
     case "close":
       app.quit();
-      break;
-    case "show":
-      showWindow();
       break;
   }
 });
@@ -383,13 +386,12 @@ app.on("window-all-closed", () => app.quit());
 app.on("before-quit", (event) => {
   if (quitting) return;
   event.preventDefault();
-  try {
-    nativeWindows?.dispose();
-  } catch (error) {
-    dialog.showErrorBox("AgentDeck 窗口尚未恢复", (error as Error).message);
-    return;
-  }
   quitting = true;
+  try {
+    saveSettings();
+  } catch (error) {
+    console.error((error as Error).message);
+  }
   socket?.close();
   const timer = setTimeout(() => {
     child?.kill();
@@ -414,12 +416,12 @@ if (primaryInstance)
   void app
     .whenReady()
     .then(async () => {
-      screen.on("display-metrics-changed", () => nativeWindows?.displayChanged());
-      screen.on("display-removed", () => nativeWindows?.displayChanged());
+      desktops = new DesktopApps();
       await launchHub();
       await createWindow();
     })
     .catch((error) => {
+      if (quitting) return;
       dialog.showErrorBox("AgentDeck 启动失败", error.message);
       app.quit();
     });

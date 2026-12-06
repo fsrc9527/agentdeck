@@ -5,8 +5,8 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { HubError } from "@agentdeck/protocol";
-import { createProcessJob } from "@agentdeck/win-dock/job";
-import { discoverDesktops, matchesDesktop } from "@agentdeck/win-dock/catalog";
+import { createProcessJob } from "@agentdeck/windows/job";
+import { discoverDesktops, matchesDesktop } from "@agentdeck/windows/catalog";
 import { executable, findExecutable } from "../process.js";
 import type { AdapterTurnRequest, HubMcpConnectionInfo } from "../types.js";
 

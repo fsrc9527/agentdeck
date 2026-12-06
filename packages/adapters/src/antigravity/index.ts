@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { discoverDesktops } from "@agentdeck/win-dock/catalog";
+import { discoverDesktops } from "@agentdeck/windows/catalog";
 import { HubError, type AgentCapabilities } from "@agentdeck/protocol";
 import type { AgentAdapter, AdapterTurnEvent, AdapterTurnRequest, HistoryEvent } from "../types.js";
 import { AntigravityClient } from "./client.js";

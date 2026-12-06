@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createMockRegistry, createNativeRegistry } from "@agentdeck/adapters";
-import { createProcessJob } from "@agentdeck/win-dock/job";
+import { createProcessJob } from "@agentdeck/windows/job";
 import { Store } from "./db/store.js";
 import { Hub } from "./hub.js";
 import { startServer } from "./server.js";

@@ -59,6 +59,7 @@ export async function launchDesktop(
   let page, runtime;
   try {
     page = await application.firstWindow();
+    await page.locator(".titlebar").waitFor({ state: "visible" });
     runtime = JSON.parse(readFileSync(join(directory, "runtime.json"), "utf8"));
   } catch (error) {
     try {

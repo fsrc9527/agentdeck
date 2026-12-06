@@ -5,7 +5,7 @@ import { WebSocketServer } from "ws";
 import { z } from "zod";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import { errorResult, HubError, nativeSetupTargets, type HubIdentity } from "@agentdeck/protocol";
+import { errorResult, HubError, hubRoles, nativeSetupTargets, type HubIdentity } from "@agentdeck/protocol";
 import { redact, registerSecret } from "./db/redact.js";
 import type { Hub } from "./hub.js";
 import { createMcpServer } from "./mcp/server.js";
@@ -15,7 +15,7 @@ interface McpConnection {
   server: ReturnType<typeof createMcpServer>;
   identity: HubIdentity;
 }
-const roleSchema = z.enum(["off", "read_only", "master"]);
+const roleSchema = z.enum(hubRoles);
 const setupTarget = z.enum(nativeSetupTargets);
 const adminSchemas: Record<string, z.ZodType> = {
   open: z
@@ -24,6 +24,7 @@ const adminSchemas: Record<string, z.ZodType> = {
       cwd: z.string().min(1).optional(),
       displayName: z.string().max(120).optional(),
       instanceId: z.string().max(120).optional(),
+      role: roleSchema.optional(),
     })
     .strict(),
   close: z.object({ instanceId: z.string() }).strict(),

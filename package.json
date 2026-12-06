@@ -1,6 +1,6 @@
 {
   "name": "agentdeck",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.3.4",
@@ -19,11 +19,8 @@
     "dev": "pnpm build && pnpm start",
     "test:desktop": "playwright test",
     "test:desktop:live": "node scripts/verify-desktop.mjs",
-    "test:windows:live": "node scripts/verify-desktop.mjs --scenario windows",
-    "test:embedding:live": "node scripts/verify-window-embedding.mjs",
     "test:apps:live": "node scripts/verify-desktop.mjs --scenario icons",
     "test:lifecycle:live": "node scripts/verify-desktop.mjs --scenario lifecycle",
-    "test:ime:manual": "node scripts/verify-desktop.mjs --scenario ime",
     "test:live": "node scripts/verify-native.mjs",
     "test:history:live": "node scripts/verify-history.mjs",
     "test:history:cache": "pnpm build:core && node scripts/verify-history-cache.mjs",
@@ -34,7 +31,9 @@
     "test:worktree:live": "node scripts/verify-worktree.mjs",
     "test:performance": "pnpm build:core && node --expose-gc scripts/verify-snapshots.mjs",
     "test:package:win": "node scripts/verify-package.mjs",
-    "package:win": "pnpm build && pnpm --filter @agentdeck/desktop package:win"
+    "test:package:portable": "node scripts/verify-package.mjs --portable",
+    "package:win": "pnpm build && pnpm --filter @agentdeck/desktop package:win",
+    "package:portable": "pnpm build && pnpm --filter @agentdeck/desktop package:portable"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

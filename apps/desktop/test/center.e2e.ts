@@ -1,117 +1,100 @@
 import { mkdirSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { launchDesktop } from "./support.js";
 
-test("gives the official Desktop the full stage and coordinates approvals and stops in a single panel", async () => {
-  const desktop = await launchDesktop(120000);
-  const { application, page, admin } = desktop;
+test("the floating panel assigns roles, dispatches, continues and stops tasks", async () => {
+  const desktop = await launchDesktop(4500);
+  const { page, application, admin, directory } = desktop;
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  const capsule = page.getByRole("button", { name: "协作中心", exact: true });
   const center = page.getByRole("region", { name: "协作中心", exact: true });
   try {
-    const viewport = page.getByRole("main", { name: "官方 Desktop 视口" });
-    const rectangle = await viewport.boundingBox();
-    const screen = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-    expect(rectangle).toMatchObject({ x: 64, y: 42 });
-    expect(Math.abs(rectangle!.width - (screen.width - 64))).toBeLessThan(1);
-    expect(Math.abs(rectangle!.height - (screen.height - 42))).toBeLessThan(1);
-    await expect(page.getByRole("textbox")).toHaveCount(0);
-    await expect(center).toHaveCount(0);
-    await expect(capsule).toHaveText(/协作中心.*0/);
-    await page.getByRole("button", { name: "打开 Desktop", exact: true }).click();
-    const open = page.getByRole("dialog", { name: "打开 Desktop" });
-    await expect(open.getByText("委派目录（可选）")).toBeVisible();
-    await open.getByRole("button", { name: /Mock/ }).click();
-    await expect(
-      page
-        .getByRole("navigation", { name: "已打开的 Desktop" })
-        .getByRole("button", { name: "Mock", exact: true }),
-    ).toBeVisible();
-    const master = (await admin("/admin/state")).agents[0];
-    await admin("/admin/role", { instanceId: master.instanceId, role: "master" });
-    const worker = await admin("/admin/open", {
-      agentType: "mock",
-      cwd: desktop.directory,
-      displayName: "Worker",
-    });
-    const { tool } = await desktop.connectMaster(master.instanceId);
-    const dispatch = (prompt: string, edit = true) =>
-      tool("hub_dispatch", { instance_id: worker.instanceId, prompt, edit });
-    const approveOnce = await dispatch("APPROVE_THIS_TASK");
-    await expect(center).toBeVisible();
-    await expect(capsule).toHaveAttribute("data-approval", "true");
-    await expect(center.getByRole("tab")).toHaveText(["活动", "共享黑板", "改动", "会话记录"]);
-    const card = (id: string) => center.locator('[data-task-id="' + id + '"]');
-    await card(approveOnce.task_id).getByRole("button", { name: "批准本次", exact: true }).click();
-    await expect
-      .poll(
-        async () =>
-          (await admin("/admin/state")).tasks.find((task: any) => task.task_id === approveOnce.task_id)
-            ?.status,
-      )
-      .toBe("running");
-    await card(approveOnce.task_id).getByRole("button", { name: "停止", exact: true }).click();
-    await expect
-      .poll(
-        async () =>
-          (await admin("/admin/state")).tasks.find((task: any) => task.task_id === approveOnce.task_id)
-            ?.status,
-      )
-      .toBe("cancelled");
-    await page.keyboard.press("Escape");
-    await expect(center).toHaveCount(0);
-    const deny = await dispatch("DENY_THIS_TASK");
-    await expect(center).toBeVisible();
-    await card(deny.task_id).getByRole("button", { name: "拒绝", exact: true }).click();
-    await expect
-      .poll(
-        async () =>
-          (await admin("/admin/state")).tasks.find((task: any) => task.task_id === deny.task_id)?.status,
-      )
-      .toBe("cancelled");
-    const session = await dispatch("APPROVE_FOR_SESSION");
-    await card(session.task_id).getByRole("button", { name: "批准会话", exact: true }).click();
-    await expect(card(session.task_id)).toContainText("进行中");
-    const read = await dispatch("READ_IN_PARALLEL", false);
-    await expect(card(read.task_id)).toBeVisible();
-    const panel = await center.boundingBox();
-    expect(Math.abs(panel!.x - (screen.width - 12 - 396))).toBeLessThan(1);
-    expect(panel?.y).toBe(48);
-    expect(Math.abs(panel!.width - 396)).toBeLessThan(1);
-    expect(
-      await center.evaluate((node) => getComputedStyle(node).getPropertyValue("-webkit-app-region")),
-    ).toBe("no-drag");
-    expect(await viewport.boundingBox()).toEqual(rectangle);
+    const host = await application.browserWindow(page);
+    const [width, height] = await host.evaluate((window) => window.getSize());
+    expect(width).toBeGreaterThanOrEqual(350);
+    expect(width).toBeLessThan(460);
+    expect(height).toBeLessThan(650);
+    expect(await host.evaluate((window) => window.isAlwaysOnTop())).toBe(true);
+    const pin = page.getByRole("button", { name: "置顶浮窗", exact: true });
+    await pin.click();
+    await expect(pin).toHaveAttribute("aria-pressed", "false");
+    expect(await host.evaluate((window) => window.isAlwaysOnTop())).toBe(false);
+    await pin.click();
+    await expect(pin).toHaveAttribute("aria-pressed", "true");
     expect(application.windows()).toHaveLength(1);
+    expect(await page.evaluate(() => "nativeWindows" in window.agentdeck)).toBe(false);
+
+    await page.getByRole("button", { name: "添加 Desktop", exact: true }).click();
+    const add = page.getByRole("dialog", { name: "添加 Desktop" });
+    await expect(add.getByLabel("角色")).toHaveValue("master");
+    await add.getByRole("button", { name: /Mock/ }).click();
+    const masterRole = page.getByLabel("Mock 角色");
+    await expect(masterRole).toHaveValue("master");
+    const master = (await admin("/admin/state")).agents[0];
+    const worker = await admin("/admin/open", { agentType: "mock", displayName: "Worker", cwd: directory });
+    const workerRole = page.getByLabel("Worker 角色");
+    await workerRole.selectOption("worker");
+    await expect(workerRole).toHaveValue("worker");
+    await workerRole.selectOption("master");
+    await expect(masterRole).toHaveValue("worker");
+    await masterRole.selectOption("master");
+    await expect(workerRole).toHaveValue("worker");
+
     const output = resolve("_work/verification");
     mkdirSync(output, { recursive: true });
-    for (const theme of ["light", "dark"] as const) {
-      await page.evaluate((theme) => window.agentdeck.settings({ theme }), theme);
-      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      await page.screenshot({ path: join(output, "desktop-center-" + theme + ".png") });
-    }
-    await center.getByRole("button", { name: "全部停止", exact: true }).click();
+    await page.evaluate(() => window.agentdeck.settings({ theme: "light" }));
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.screenshot({ path: join(output, "floating-panel-light.png") });
+
+    const workerLink = await desktop.connectMaster(worker.instanceId);
+    expect(
+      (
+        await workerLink.rpc("tools/call", {
+          name: "hub_dispatch",
+          arguments: { instance_id: master.instanceId, prompt: "WORKER_CANNOT_DISPATCH" },
+        })
+      ).isError,
+    ).toBe(true);
+
+    const { tool } = await desktop.connectMaster(master.instanceId);
+    const task = await tool("hub_dispatch", { instance_id: worker.instanceId, prompt: "READ_THE_PROJECT" });
+    const taskState = async (id: string) =>
+      (await admin("/admin/state")).tasks.find((item: any) => item.task_id === id);
+    await expect(page.locator('li[aria-label="Worker"]')).toContainText("执行中");
     await expect
-      .poll(async () =>
-        (await admin("/admin/state")).tasks
-          .filter((task: any) => [session.task_id, read.task_id].includes(task.task_id))
-          .map((task: any) => task.status),
-      )
-      .toEqual(["cancelled", "cancelled"]);
-    await viewport.click({ position: { x: 140, y: 140 } });
+      .poll(async () => (await taskState(task.task_id))?.status, { timeout: 20000 })
+      .toBe("succeeded");
+
+    await page.getByRole("button", { name: "协作中心", exact: true }).click();
+    await expect(center.getByRole("tab")).toHaveText(["活动", "共享黑板", "改动", "会话记录"]);
+    const card = (id: string) => center.locator('[data-task-id="' + id + '"]');
+    await card(task.task_id).getByRole("button", { name: "续问", exact: true }).click();
+    const compose = page.getByRole("dialog", { name: "派任务" });
+    await expect(compose.getByLabel("工作员")).toHaveValue(worker.instanceId);
+    await expect(compose.getByLabel("会话")).toHaveValue(task.target_session_id);
+    await compose.getByLabel("任务内容").fill("FOLLOW_IN_THE_SAME_SESSION");
+    await compose.getByRole("button", { name: "发送", exact: true }).click();
+    const follow = center.locator(".task-card").filter({ hasText: "FOLLOW_IN_THE_SAME_SESSION" });
+    await expect(follow).toBeVisible();
+    const followId = (await follow.getAttribute("data-task-id"))!;
+    expect((await taskState(followId)).target_session_id).toBe(task.target_session_id);
+    await follow.getByRole("button", { name: "停止", exact: true }).click();
+    await expect.poll(async () => (await taskState(followId))?.status).toBe("cancelled");
+
+    await page.keyboard.press("Escape");
     await expect(center).toHaveCount(0);
-    for (const theme of ["light", "dark"] as const) {
-      await page.evaluate((theme) => window.agentdeck.settings({ theme }), theme);
-      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      await page.screenshot({ path: join(output, "desktop-stage-" + theme + ".png") });
-    }
-    await capsule.click();
-    await expect(center).toBeVisible();
-    await center.getByRole("tab", { name: "会话记录", exact: true }).click();
-    await expect(center.getByLabel("筛选 Desktop")).toBeVisible();
-    await expect(page.locator(".desktop-viewport textarea")).toHaveCount(0);
+    const write = await tool("hub_dispatch", {
+      instance_id: worker.instanceId,
+      prompt: "APPROVAL_REQUIRED",
+      edit: true,
+    });
+    await expect(center.getByRole("region", { name: "待审批任务" })).toBeVisible();
+    await page.evaluate(() => window.agentdeck.settings({ theme: "dark" }));
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.screenshot({ path: join(output, "floating-panel-dark-approval.png") });
+    await card(write.task_id).getByRole("button", { name: "拒绝", exact: true }).click();
+    await expect.poll(async () => (await taskState(write.task_id))?.status).toBe("cancelled");
     expect(errors).toEqual([]);
   } finally {
     await desktop.close();

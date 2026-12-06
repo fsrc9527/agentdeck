@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowUpRight,
   Check,
-  Crown,
   FileDiff,
   FolderOpen,
   History,
@@ -12,26 +10,14 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { isNativeSetupTarget, type DispatchTask, type SnapshotTurn } from "@agentdeck/protocol";
+import type { DispatchTask, SnapshotTurn } from "@agentdeck/protocol";
 import { ConversationTurn } from "./ConversationTurn.js";
-import { DesktopIcon } from "./DesktopIcon.js";
 import { IconButton } from "./Shell.js";
 import { WorktreePanel } from "./Worktrees.js";
-import { activeStatuses, busStatus, message, useDeck } from "./store.js";
-
-const labels: Record<DispatchTask["status"], string> = {
-  queued: "排队中",
-  waiting_approval: "待审批",
-  running: "进行中",
-  succeeded: "已完成",
-  failed: "失败",
-  cancelled: "已停止",
-  timed_out: "超时",
-  disconnected: "已断开",
-};
+import { activeStatuses, message, taskStatusNames, useDeck } from "./store.js";
 
 function Task({ task }: { task: DispatchTask }) {
-  const { data, action, showHistory, setSelected } = useDeck();
+  const { data, action, showHistory } = useDeck();
   const agent = data.agents.find((agent) => agent.instanceId === task.target_instance_id);
   const caller = data.agents.find((agent) => agent.instanceId === task.caller_instance_id);
   const [clock, setClock] = useState(Date.now()),
@@ -53,7 +39,7 @@ function Task({ task }: { task: DispatchTask }) {
     <article className="task-card" data-task-id={task.task_id}>
       <header>
         <strong>{agent?.displayName}</strong>
-        <span data-status={task.status}>{labels[task.status]}</span>
+        <span data-status={task.status}>{taskStatusNames[task.status]}</span>
       </header>
       <p className="task-prompt" title={task.prompt}>
         {task.prompt}
@@ -113,16 +99,20 @@ function Task({ task }: { task: DispatchTask }) {
           <History size={13} />
           查看只读结果
         </button>
-        <button
-          className="text-button"
-          onClick={() => {
-            useDeck.setState({ centerOpen: false });
-            setSelected(task.target_instance_id);
-          }}
-        >
-          <ArrowUpRight size={13} />
-          切到 Desktop
-        </button>
+        {!active && agent?.hubRole === "worker" && task.target_session_id && (
+          <button
+            className="text-button"
+            onClick={() =>
+              useDeck.setState({
+                dialog: "dispatch",
+                dispatchTarget: { instanceId: task.target_instance_id, sessionId: task.target_session_id },
+              })
+            }
+          >
+            <MessageSquare size={13} />
+            续问
+          </button>
+        )}
         {active && task.status !== "waiting_approval" && (
           <button
             className="text-button stop"
@@ -138,12 +128,10 @@ function Task({ task }: { task: DispatchTask }) {
   );
 }
 function Activity() {
-  const { data, bus, action, newApprovalId } = useDeck();
+  const { data, action, newApprovalId } = useDeck();
   const approvals = data.tasks.filter((task) => task.status === "waiting_approval");
   const active = data.tasks.filter((task) => task.status === "queued" || task.status === "running");
   const recent = data.tasks.filter((task) => !activeStatuses.has(task.status)).slice(0, 12);
-  const master = data.agents.find((agent) => agent.hubRole === "master");
-  const team = master ? [master, ...data.agents.filter((agent) => agent !== master)] : data.agents;
   const approvalList = useRef<HTMLElement>(null);
   useEffect(() => {
     if (newApprovalId && approvals.some((task) => task.task_id === newApprovalId))
@@ -151,32 +139,6 @@ function Activity() {
   }, [newApprovalId]);
   return (
     <>
-      {team.length > 0 && (
-        <section className="center-group">
-          <h3>当前团队</h3>
-          <ul className="team-list">
-            {team.map((agent) => {
-              const status = busStatus(
-                agent,
-                isNativeSetupTarget(agent.agentType) ? bus[agent.agentType] : undefined,
-              );
-              return (
-                <li key={agent.instanceId} className={master && agent !== master ? "team-member" : undefined}>
-                  <DesktopIcon agentType={agent.agentType} size={18} />
-                  <span className="team-name">{agent.displayName}</span>
-                  <i className="bus-dot" data-tone={status.tone} title={status.label} />
-                  {agent === master && (
-                    <>
-                      <Crown size={13} className="gold" />
-                      <small>Master</small>
-                    </>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
       {approvals.length > 0 && (
         <section className="center-group" ref={approvalList} aria-label="待审批任务">
           <h3>
@@ -480,31 +442,10 @@ const tabs = [
 
 export function CollaborationCenter() {
   const { centerOpen, centerTab } = useDeck();
-  const panel = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (!centerOpen) return;
-    const outside = (event: PointerEvent) => {
-      const target = event.target as HTMLElement;
-      if (
-        target.closest(".modal-backdrop, .center-capsule, .desktop-menu, .menu-backdrop") ||
-        panel.current?.contains(target)
-      )
-        return;
-      useDeck.setState({ centerOpen: false });
-    };
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
-  }, [centerOpen]);
   if (!centerOpen) return null;
   const close = () => useDeck.setState({ centerOpen: false });
   return (
-    <section
-      id="collaboration-center"
-      className="collaboration-center"
-      role="region"
-      aria-label="协作中心"
-      ref={panel}
-    >
+    <section id="collaboration-center" className="collaboration-center" role="region" aria-label="协作中心">
       <header className="center-heading">
         <Layers3 size={16} />
         <strong>协作中心</strong>
